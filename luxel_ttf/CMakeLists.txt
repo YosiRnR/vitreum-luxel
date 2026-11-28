@@ -10,6 +10,7 @@ add_library(luxel_ttf STATIC
     "include/luxel/ttf/font.h"
     "include/luxel/ttf/outline.h"
     "include/luxel/ttf/raster.h"
+    "include/luxel/ttf/atlas.h"
     "src/reader.h"
     "src/tables.h"
     "src/tables.cpp"
@@ -24,6 +25,9 @@ add_library(luxel_ttf STATIC
     "src/rasterizer.h"
     "src/rasterizer.cpp"
     "src/coverage_piece.cpp"
+    "src/shelf_pack.h"
+    "src/shelf_pack.cpp"
+    "src/atlas.cpp"
     "src/font.cpp"
 )
 

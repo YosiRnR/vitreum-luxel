@@ -1,12 +1,14 @@
-// Pruebas de luxel_ttf (hitos T1 a T4 de docs/ttf-design.md), sin GPU. Caja blanca:
-// ve luxel_ttf/src (reader.h, cmap.h, glyf.h, outline_builder.h y rasterizer.h). Usa las fuentes de Windows (no se versionan: tienen
+// Pruebas de luxel_ttf (hitos T1 a T5 de docs/ttf-design.md), sin GPU. Caja blanca:
+// ve luxel_ttf/src (reader.h, cmap.h, glyf.h, outline_builder.h, rasterizer.h y shelf_pack.h). Usa las fuentes de Windows (no se versionan: tienen
 // licencia); si falta alguna, el caso lo dice y se salta.
 
 #include "cmap.h"
 #include "glyf.h"
 #include "outline_builder.h"
 #include "rasterizer.h"
+#include "shelf_pack.h"
 #include "reader.h"
+#include <luxel/ttf/atlas.h>
 #include <luxel/ttf/font.h>
 #include <luxel/ttf/raster.h>
 #include <algorithm>
@@ -792,6 +794,200 @@ static void test_rasterize_glyphs()
 	print_bitmap(rasterize(font.outline(font.glyph_index(U'g'), 20.0f)));
 }
 
+namespace
+{
+	struct PlacedRect
+	{
+		uint32_t x, y, width, height;
+	};
+
+	// Dentro del atlas con su padding hasta el borde, y entre cada dos, al menos
+	// "padding" píxeles vacíos. Los de tamaño 0 no cuentan.
+	bool rects_ok(const std::vector<PlacedRect>& rects, uint32_t width, uint32_t height, uint32_t padding)
+	{
+		for (std::size_t i = 0; i < rects.size(); ++i) {
+			const PlacedRect& a = rects[i];
+			if (a.width == 0 || a.height == 0) {
+				continue;
+			}
+			if (a.x < padding || a.y < padding || a.x + a.width + padding > width || a.y + a.height + padding > height) {
+				return false;
+			}
+			for (std::size_t j = i + 1; j < rects.size(); ++j) {
+				const PlacedRect& b = rects[j];
+				if (b.width == 0 || b.height == 0) {
+					continue;
+				}
+				const bool apart = a.x + a.width + padding <= b.x || b.x + b.width + padding <= a.x ||
+								   a.y + a.height + padding <= b.y || b.y + b.height + padding <= a.y;
+				if (!apart) {
+					return false;
+				}
+			}
+		}
+		return true;
+	}
+
+	std::vector<PlacedRect> placed(const std::vector<detail::PackSize>& sizes, const detail::PackResult& r)
+	{
+		std::vector<PlacedRect> out;
+		for (std::size_t i = 0; i < sizes.size() && i < r.positions.size(); ++i) {
+			out.push_back({ r.positions[i].x, r.positions[i].y, sizes[i].width, sizes[i].height });
+		}
+		return out;
+	}
+
+	template <typename F>
+	bool throws_invalid_argument(F&& f)
+	{
+		try { f(); }
+		catch (const std::invalid_argument&) { return true; }
+		return false;
+	}
+}
+
+// 16. Tu parte, por separado: pack_shelves.
+static void test_pack_shelves()
+{
+	std::cout << "[16] pack_shelves\n";
+	using detail::PackSize;
+	using detail::PackPosition;
+	using detail::pack_shelves;
+
+	// Nada que colocar: alto 0.
+	CHECK(pack_shelves({}, 100, 1).height == 0);
+
+	// Uno solo: a "padding" del borde, y el alto lo cuenta por arriba y por abajo.
+	{
+		const std::vector<PackSize> one{ { 10, 20 } };
+		const auto r = pack_shelves(one, 100, 1);
+		CHECK(r.positions.size() == 1 && r.positions[0] == (PackPosition{ 1, 1 }) && r.height == 22);
+	}
+	// El espacio (0 x 0) no ocupa sitio.
+	{
+		const std::vector<PackSize> space{ { 0, 0 }, { 0, 5 } };
+		const auto r = pack_shelves(space, 100, 1);
+		CHECK(r.positions.size() == 2 && r.positions[0] == (PackPosition{ 0, 0 }) && r.height == 0);
+	}
+	// Justo cabe a lo ancho (1 + 8 + 1 = 10); uno más, no.
+	{
+		const std::vector<PackSize> fits{ { 8, 4 } };
+		const std::vector<PackSize> too_wide{ { 9, 4 } };
+		CHECK(pack_shelves(fits, 10, 1).height == 6);
+		CHECK(throws_invalid_argument([&] { pack_shelves(too_wide, 10, 1); }));
+	}
+	// El padding entre vecinos se cuenta UNA vez: 1 + 3 + 1 + 3 + 1 = 9 cabe en 10 y,
+	// en vertical, 1 + 4 + 1 + 4 + 1 = 11.
+	{
+		const std::vector<PackSize> two{ { 3, 4 }, { 3, 4 } };
+		const auto r = pack_shelves(two, 10, 1);
+		CHECK(r.positions[0] == (PackPosition{ 1, 1 }) && r.positions[1] == (PackPosition{ 5, 1 }) && r.height == 6);
+		const std::vector<PackSize> stacked{ { 8, 4 }, { 8, 4 } };
+		const auto s = pack_shelves(stacked, 10, 1);
+		CHECK(s.positions[1] == (PackPosition{ 1, 6 }) && s.height == 11);
+	}
+	// Sin padding, dos de 50 llenan un estante de 100 y el tercero baja.
+	{
+		const std::vector<PackSize> three{ { 50, 10 }, { 50, 10 }, { 50, 10 } };
+		const auto r = pack_shelves(three, 100, 0);
+		CHECK(r.height == 20 && r.positions[2].y == 10);
+		CHECK(rects_ok(placed(three, r), 100, r.height, 0));
+	}
+	// Los altos primero. Escenario: bajo, alto, bajo, alto en un ancho de 2. Por orden
+	// de llegada saldrían dos estantes de 40 (alto 80); ordenando por alto, uno de 40
+	// con los altos y otro de 10 con los bajos (alto 50). Las posiciones, en el orden
+	// de entrada.
+	{
+		const std::vector<PackSize> mixed{ { 50, 10 }, { 50, 40 }, { 50, 10 }, { 50, 40 } };
+		const auto r = pack_shelves(mixed, 100, 0);
+		CHECK(r.height == 50);
+		CHECK(r.positions.size() == 4 && r.positions[1].y == 0 && r.positions[3].y == 0 && r.positions[0].y == 40);
+	}
+	// Muchos al azar: nadie se pisa ni se sale, con distintos padding.
+	std::mt19937 random(99);
+	std::uniform_int_distribution<uint32_t> any_size(0, 40);
+	int wrong = 0;
+	for (uint32_t padding = 0; padding <= 3; ++padding) {
+		std::vector<PackSize> sizes;
+		for (int i = 0; i < 300; ++i) {
+			sizes.push_back({ any_size(random), any_size(random) });
+		}
+		const auto r = pack_shelves(sizes, 256, padding);
+		if (r.positions.size() != sizes.size() || !rects_ok(placed(sizes, r), 256, r.height, padding)) {
+			++wrong;
+		}
+	}
+	CHECK(wrong == 0);
+}
+
+// 17. El atlas de una fuente de verdad.
+static void test_build_atlas()
+{
+	std::cout << "[17] atlas de Segoe UI negrita a 48 px\n";
+	const auto data = load_system_font("segoeuib.ttf");
+	if (!data) {
+		return;
+	}
+	const Font font(*data);
+
+	// Latin-1, más una 'A' repetida y un emoji que la fuente no tiene.
+	std::vector<char32_t> wanted;
+	for (char32_t c = 32; c <= 255; ++c) {
+		wanted.push_back(c);
+	}
+	wanted.push_back(U'A');
+	wanted.push_back(U'\U0001F600');
+	const FontAtlas atlas = build_atlas(font, { .pixels_per_em = 48.0f, .codepoints = wanted, .width = 512, .padding = 1 });
+
+	CHECK(atlas.width == 512 && atlas.height > 0 && atlas.coverage.size() == std::size_t{ atlas.width } * atlas.height);
+	CHECK(atlas.find(U'A') != nullptr && atlas.find(U'ñ') != nullptr);
+	CHECK(atlas.find(U'\U0001F600') == nullptr);
+	CHECK(std::is_sorted(atlas.glyphs.begin(), atlas.glyphs.end(),
+		[](const AtlasGlyph& a, const AtlasGlyph& b) { return a.codepoint <= b.codepoint; }));
+
+	// El espacio: sin dibujo, pero avanza.
+	const AtlasGlyph* space = atlas.find(U' ');
+	CHECK(space && space->width == 0 && space->height == 0 && space->advance > 5.0f);
+
+	// Medidas de la línea, escaladas.
+	const float scale = 48.0f / font.units_per_em();
+	CHECK(near(atlas.ascent, font.ascent() * scale) && near(atlas.descent, font.descent() * scale));
+	CHECK(near(atlas.line_height, atlas.ascent - atlas.descent + atlas.line_gap));
+
+	// Nadie se pisa, y cada letra en el atlas es su imagen rasterizada, píxel a píxel.
+	std::vector<PlacedRect> rects;
+	int different = 0;
+	for (const AtlasGlyph& g : atlas.glyphs) {
+		rects.push_back({ g.x, g.y, g.width, g.height });
+		const GlyphBitmap b = rasterize(font.outline(g.glyph, 48.0f));
+		if (b.empty() != (g.width == 0) || g.left != b.left || g.top != b.top) {
+			++different;
+			continue;
+		}
+		for (uint32_t y = 0; y < g.height; ++y) {
+			for (uint32_t x = 0; x < g.width; ++x) {
+				if (atlas.coverage[std::size_t{ g.y + y } * atlas.width + g.x + x] != b.at(x, y)) {
+					++different;
+					y = g.height;
+					break;
+				}
+			}
+		}
+	}
+	CHECK(rects_ok(rects, atlas.width, atlas.height, 1));
+	CHECK(different == 0);
+
+	CHECK(throws_invalid_argument([&] { build_atlas(font, { .pixels_per_em = 0.0f, .codepoints = wanted }); }));
+	CHECK(throws_invalid_argument([&] { build_atlas(font, { .pixels_per_em = 48.0f, .codepoints = wanted, .width = 16 }); }));
+
+	std::size_t used = 0;
+	for (const AtlasGlyph& g : atlas.glyphs) {
+		used += std::size_t{ g.width } * g.height;
+	}
+	std::cout << "  (" << atlas.glyphs.size() << " letras en " << atlas.width << " x " << atlas.height
+			  << ", ocupado el " << 100 * used / atlas.coverage.size() << " %)\n";
+}
+
 // Cada caso por separado: si uno lanza una excepción que no esperaba, cuenta como
 // fallo y siguen los demás (sin esto, el programa se cae con abort()).
 static void run(void (*test)())
@@ -823,6 +1019,8 @@ int main()
 	run(test_accumulate_piece);
 	run(test_rasterize_shapes);
 	run(test_rasterize_glyphs);
+	run(test_pack_shelves);
+	run(test_build_atlas);
 
 	std::cout << (g_failures == 0 ? "\nTODO OK\n" : "\nHAY FALLOS\n");
 	return g_failures == 0 ? 0 : 1;
