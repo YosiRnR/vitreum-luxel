@@ -665,8 +665,26 @@ Este proyecto es para APRENDER, no para conseguir código rápido. Eres mi tutor
   agujero; 15: la 'l' de Segoe a 48 px píxel a píxel, cobertura total de "loBgñae8"
   contra el área exacta del contorno (cordón de zapato + 2/3 del triángulo de cada
   curva) al 0,5 %, los 5.321 glifos a 24 px (~290 ms en Debug) y la 'g' en ASCII).
-- Siguiente: T5 de `docs/ttf-design.md` (atlas por estantes, modo por glifo de
-  `BitmapFont` y `test_1` con la fuente propia).
+- Hecho (T5a, atlas por estantes): pública en `include/luxel/ttf/atlas.h`:
+  `AtlasDescriptor` (`pixels_per_em`, `codepoints`, `width` = 512, `padding` = 1),
+  `AtlasGlyph` (carácter, glifo, sitio `x`/`y`, tamaño, `left`/`top` como en
+  `GlyphBitmap`, `advance` en píxeles), `FontAtlas` (cobertura de un byte por píxel,
+  `glyphs` ordenadas por carácter con `find()`, `ascent`/`descent`/`line_gap`/
+  `line_height` en píxeles) y `build_atlas(font, desc)` (`src/atlas.cpp`: ordena y
+  quita repetidos, salta los que no tiene la fuente, rasteriza cada uno, empaqueta y
+  copia fila a fila; `invalid_argument` si `pixels_per_em` o `width` no valen o una
+  letra no cabe a lo ancho; `logic_error` si el empaquetado deja una fuera; alto
+  mínimo 1). `src/shelf_pack.*` (`detail::pack_shelves`, sin fuentes; escrita por el
+  usuario): ordena índices por alto con `stable_sort` (las posiciones vuelven en el
+  orden de entrada), tamaño 0 = (0,0) sin ocupar sitio, padding contado una sola vez
+  (cada uno pone el de su derecha y debajo), `invalid_argument` si no cabe ni solo.
+  Trampa vista: sumar `2 * padding` a cada rectángulo dobla la separación entre
+  vecinos (los tests solo pedían "al menos padding"; ahora también la cuenta exacta).
+  `test_ttf`: 17 casos (16: `pack_shelves`, con 300 al azar por padding; 17: Segoe UI
+  negrita 48 px Latin-1 = 191 letras en 512 x 361, 84 % ocupado, cada letra igual
+  píxel a píxel que su `rasterize`).
+- Siguiente: T5b de `docs/ttf-design.md` (modo por glifo de `BitmapFont`, colocando
+  cada letra respecto a la línea de base) y T5c (`test_1` con la fuente propia).
   Aparcado: R5 (3D) y más widgets (casillas, deslizadores, menús...) cuando los
   pida el editor.
 - Entorno de compilación (para el asistente): desde Git Bash, cargar

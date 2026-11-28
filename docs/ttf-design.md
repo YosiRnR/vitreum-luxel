@@ -1,6 +1,6 @@
 # Diseño del rasterizador de TrueType (`luxel_ttf`)
 
-> **Estado: T1 a T4 hechos; siguiente, T5.** Las decisiones están numeradas (F1-F7) para
+> **Estado: T1 a T4 y T5a hechos; siguiente, T5b.** Las decisiones están numeradas (F1-F7) para
 > poder hablar de ellas una a una.
 
 Leer un fichero `.ttf` y pintar sus letras a mano, sin GDI ni bibliotecas de
@@ -166,7 +166,14 @@ Entre paréntesis, la parte más formativa (la que escribes tú).
   al buffer de cambios: el corazón de todo.)
 - **T5. Atlas y `BitmapFont`.** Estantes, métricas, el modo por glifo de
   `BitmapFont` y `test_1` con la fuente propia. (Colocar cada letra respecto a la
-  línea de base.)
+  línea de base.) En tres partes:
+  - **T5a. Atlas por estantes. (Hecho.)** `build_atlas(font, descriptor)` -> `FontAtlas`
+    (cobertura de un byte por píxel, una `AtlasGlyph` por carácter con su sitio,
+    `left`/`top` y avance, y las métricas de línea en píxeles). (`pack_shelves`: los más
+    altos primero ordenando índices y el padding contado una sola vez.)
+  - **T5b.** Modo por glifo de `BitmapFont` (sin perder el de rejilla). (La colocación
+    de cada letra respecto a la línea de base en `draw_text`.)
+  - **T5c.** `test_1` con la fuente propia al lado de la de GDI.
 - **T6 (opcional). Kerning.** Pares de la tabla `kern` (la "AV" que se junta). GPOS
   es bastante más complejo; se verá si hace falta.
 
