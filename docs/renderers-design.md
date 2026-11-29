@@ -273,7 +273,23 @@ La UI se divide en dos partes que no conviene mezclar:
     (estirar x2 en X) y L (girar la luz). Test 14 de `test_cameras`.
   - R5f: biblioteca `luxel_3d` con `Mesh`, `Material` (tipo = pipeline,
     instancia = struct en storage buffer) y `Renderer3D`
-    (`begin`/`submit`/`end`, ordenado por pipeline).
+    (`begin`/`submit`/`end`, ordenado por pipeline). Decidido: un solo
+    formato de vértice (`Vertex3D`: posición, normal, UV = 32 bytes, por
+    vertex pulling), índices `uint32`, materiales con
+    `Renderer3D::create_material` -> `MaterialHandle` (tabla en CPU subida
+    entera por frame; cada objeto lleva su número en las push constants),
+    tipos `Lit` y `Unlit`, un `ObjectRecord` por objeto (modelo + matriz de
+    normales calculada en CPU + material), un `draw_indexed` por objeto
+    (instancing fuera de R5f) y orden estable por pipeline y malla.
+    - R5f-1 (hecho): `luxel_3d/` con `Vertex3D`, `MeshData` (CPU, se prueba
+      sin GPU) y `Mesh` (GPU, solo movible, valida antes de crear buffers);
+      `make_cube` (caras calculadas desde normal/derecha/arriba, con UV) y
+      `make_sphere` (esfera UV con costura y sin los triángulos de área 0 de
+      los polos). `tests/test_renderer3d` (área y volumen con signo para
+      comprobar que la malla está cerrada y mira hacia fuera) y caso 36 de
+      `test_deferred`.
+    - R5f-2: `Renderer3D` con material `Lit` de un color; `CubeScene` lo usa.
+    - R5f-3: tabla de materiales con textura, `Unlit`, orden por pipeline.
 - **R6. Capa de motor**: `Scene`, entidades y componentes. Va al final a
   propósito: con renderers que funcionen se sabe qué necesita la escena.
 

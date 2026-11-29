@@ -816,7 +816,26 @@ Este proyecto es para APRENDER, no para conseguir código rápido. Eres mi tutor
   traspuesta de una escala x2 deja su normal de largo 0,5). Teclas N (estirar
   x2 en X) y L (girar la luz). `test_cameras` caso 14 (traspuesta y la normal
   perpendicular a la tangente solo con la inversa traspuesta).
-  Siguiente: R5f (`luxel_3d`). Después, opcional: T6 de `docs/ttf-design.md` (kerning con
+  R5f (en curso; diseño y sub-hitos en `docs/renderers-design.md`).
+  R5f-1 hecho (mallas): biblioteca `luxel_3d/` (como `luxel_2d`: solo API
+  pública, `PUBLIC luxel`; en el CMakeLists raíz tras `luxel_ttf`). Cabecera
+  `include/luxel/mesh.h`: `Vertex3D` (`position[3]`, `normal[3]`, `uv[2]`,
+  32 bytes, arrays de float), `MeshData` (vectores de vértices e índices
+  `uint32`; contrato: triángulos antihorarios vistos desde fuera) y `Mesh`
+  (`src/mesh.cpp`: buffer `Storage` + buffer `Index`, solo movible; lanza
+  `invalid_argument` sin crear nada si está vacía, si los índices no van de 3
+  en 3 o si alguno se sale). `src/primitives.cpp`: `make_cube(size)` (cada
+  cara desde normal/derecha/arriba vistas desde fuera, las mismas que el
+  `cube_mesh.cpp` de R5d; UV con la textura derecha) y `make_sphere(radio,
+  rings, sectors)` (escrita por el usuario: rejilla de (rings+1) x
+  (sectors+1), columna de más para la costura de la UV, normal = dirección
+  desde el centro, se saltan los triángulos de área 0 junto a los polos).
+  `tests/test_renderer3d` (sin GPU, compila `primitives.cpp`): normales,
+  UV, índices, orden de cada triángulo y área + volumen con signo (solo sale
+  el de la figura y positivo si está cerrada y todo mira hacia fuera).
+  `test_deferred` 36 (enlaza ya con `luxel_3d`). `test_1` aún usa su
+  `cube_mesh` (se cambia en R5f-2).
+  Siguiente: R5f-2 (`Renderer3D`). Después, opcional: T6 de `docs/ttf-design.md` (kerning con
   `kern`, quizá `OS/2` para las métricas de línea).
   Aparcado: más widgets (casillas, deslizadores, menús...) cuando los pida el
   editor.
