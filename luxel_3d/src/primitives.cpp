@@ -88,15 +88,17 @@ namespace luxel
 		// alrededor de Y: la última repite el sitio de la primera con u = 1 (la
 		// costura). La normal es la dirección desde el centro; la posición, esa
 		// dirección por el radio.
+		data.vertices.reserve(static_cast<size_t>(rings + 1) * static_cast<size_t>(sectors +1 ));
+		data.indices.reserve((static_cast<size_t>(rings) - 2) * sectors * 6 + static_cast<size_t>(2) * sectors * 3);
 
 		for (uint32_t r = 0; r < rings + 1; ++r)
 		{
 			for (uint32_t s = 0; s < sectors + 1; ++s)
 			{
-				float phi   = std::numbers::pi * r / static_cast<float>(rings);
-				float theta = 2 * std::numbers::pi * s / static_cast<float>(sectors);
+				float phi   = std::numbers::pi_v<float> * r / static_cast<float>(rings);
+				float theta = 2 * std::numbers::pi_v<float> * s / static_cast<float>(sectors);
 				Vertex3D v{};
-				math::Vector3f pos(sin(phi) * cos(theta), cos(phi), sin(phi)* sin(theta));
+				math::Vector3f pos(std::sin(phi) * std::cos(theta), std::cos(phi), std::sin(phi) * std::sin(theta));
 				v.normal[0] = pos.x;
 				v.normal[1] = pos.y;
 				v.normal[2] = pos.z;
