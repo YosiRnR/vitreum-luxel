@@ -24,8 +24,7 @@ namespace luxel::vulkan
 
 	} // namespace
 
-	// R5b, POR ESCRIBIR (usuario). Hasta entonces: profundidad apagada y una
-	// barrera que no hace nada (la validación se quejará en cuanto se use).
+	// R5b (escritas por el usuario).
 
 	vk::PipelineDepthStencilStateCreateInfo to_vk_depth_stencil_state(const GraphicsPipelineDescriptor& desc)
 	{

@@ -9,6 +9,7 @@
 #include "vulkan_buffer.h"
 #include "vulkan_texture.h"
 #include "vulkan_depth.h"
+#include "vulkan_color_barrier.h"
 #include <luxel/texture.h>
 #include "vulkan_common.h"
 #include <stdexcept>
@@ -54,7 +55,7 @@ namespace luxel::vulkan
 		vk::RenderingAttachmentInfo color_attachment{
 			.imageView   = **m_image_view,
 			.imageLayout = vk::ImageLayout::eColorAttachmentOptimal,
-			.loadOp      = vk::AttachmentLoadOp::eClear,
+			.loadOp      = desc.color_load == LoadOp::Load ? vk::AttachmentLoadOp::eLoad : vk::AttachmentLoadOp::eClear,
 			.storeOp     = vk::AttachmentStoreOp::eStore,
 			.clearValue  = vk::ClearColorValue{ desc.clear.r, desc.clear.g, desc.clear.b, desc.clear.a }
 		};
@@ -101,6 +102,13 @@ namespace luxel::vulkan
 			}
 			m_pass_depth_format = depth.format();
 		}
+
+		// Color: esperar a lo que escribieran las pasadas anteriores de este frame.
+		const vk::ImageMemoryBarrier2 color_barrier = color_attachment_barrier(m_image);
+		m_command_buffer->pipelineBarrier2(vk::DependencyInfo{
+			.imageMemoryBarrierCount = 1,
+			.pImageMemoryBarriers    = &color_barrier
+		});
 
 		m_command_buffer->setViewport(
 			0,

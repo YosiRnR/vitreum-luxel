@@ -35,7 +35,7 @@ public:
 	// deja la guiñada sin sentido (todas las direcciones horizontales dan igual).
 	static constexpr float k_max_pitch = 1.55f; // ~88,8 grados
 
-	// R5c, POR ESCRIBIR (usuario). Gira la cámara: suma yaw_delta a la guiñada
+	// R5c (escrita por el usuario). Gira la cámara: suma yaw_delta a la guiñada
 	// (positivo = hacia la izquierda, antihorario visto desde arriba) y
 	// pitch_delta al cabeceo (positivo = mirar hacia arriba), con el cabeceo
 	// limitado a [-k_max_pitch, k_max_pitch]. El alabeo (z) no se toca.

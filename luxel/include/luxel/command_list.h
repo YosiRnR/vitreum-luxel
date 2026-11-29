@@ -19,9 +19,21 @@ namespace luxel
 	class Buffer;
 	class Texture;
 
+	// Qué se hace con el color al empezar una pasada.
+	//  - Clear: se limpia a RenderingDescriptor::clear.
+	//  - Load: se conserva lo que dibujaron las pasadas anteriores DE ESTE
+	//    frame (p. ej. el HUD en 2D sobre una escena 3D). En la primera pasada
+	//    del frame el contenido no está definido.
+	enum class LoadOp : uint8_t
+	{
+		Clear,
+		Load
+	};
+
 	struct RenderingDescriptor
 	{
 		ClearColor clear;
+		LoadOp color_load{ LoadOp::Clear };
 
 		// Opcional. Textura con TextureUsage::DepthAttachment del MISMO tamaño
 		// que la swapchain; se limpia a clear_depth al empezar la pasada y su

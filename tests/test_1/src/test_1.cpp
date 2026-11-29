@@ -22,6 +22,7 @@
 #include "ttf_font.h"
 #include "iria_menu.h"
 #include "ui_events.h"
+#include "cube_scene.h"
 
 
 static luxel::WindowHandle to_luxel(const vitreum::NativeWindowHandle& win_handle)
@@ -92,7 +93,8 @@ enum class SceneKind
 {
 	Stress,        // 100x100 quads girando: mide el coste en CPU de un lote grande
 	SpriteSheet,   // hoja de sprites generada: recortes de UV, animación y Nearest vs Linear
-	Iria           // fondo + hoja de sprites de Iria: correr, idle y saltar
+	Iria,          // fondo + hoja de sprites de Iria: correr, idle y saltar
+	Cube           // R5d: cubo 3D con profundidad, culling y cámara libre (cube_scene.h)
 };
 
 // Medidas para el título de la ventana de estrés (se promedian y se muestran
@@ -119,6 +121,7 @@ struct RenderWindow
 	std::string base_title;             // el título sin las estadísticas
 	FrameStats stats{};
 	std::unique_ptr<IriaMenu> menu;     // solo la ventana de Iria
+	std::unique_ptr<CubeScene> cube;    // solo la ventana del cubo
 	KeyboardState keyboard{};           // teclas de ESTA ventana (Windows solo manda teclas a la que tiene el foco)
 };
 
@@ -625,6 +628,14 @@ static void render_window_frame(luxel::Device& device, luxel::Renderer2D& r2d, R
 	const float aspect = extent.height > 0 ? static_cast<float>(extent.width) / static_cast<float>(extent.height) : 1.0f;
 	render_window.camera.set_viewport_size(2.0f * aspect, 2.0f);
 
+	// La ventana del cubo lleva sus propias pasadas (3D con profundidad + HUD).
+	if (render_window.kind == SceneKind::Cube)
+	{
+		render_window.cube->render(*frame, { extent.width, extent.height }, r2d, scene.font.get());
+		device.end_frame(*frame);
+		return;
+	}
+
 	auto& commands = frame->commands();
 	commands.begin_rendering({ .clear = render_window.clear });
 
@@ -637,6 +648,7 @@ static void render_window_frame(luxel::Device& device, luxel::Renderer2D& r2d, R
 	case SceneKind::Stress:      draw_stress_scene(r2d, scene, time);       break;
 	case SceneKind::SpriteSheet: draw_sprite_sheet_scene(r2d, scene, time); break;
 	case SceneKind::Iria:        draw_iria_scene(r2d, scene, iria, 2.0f * aspect); break;
+	case SceneKind::Cube:        break;   // ya se ha dibujado arriba
 	}
 
 	r2d.end();
@@ -691,6 +703,8 @@ int main(int argc, char** argv)
 	// (Títulos solo en ASCII: los acentos en títulos están aparcados en vitreum.)
 	windows.push_back(make_render_window(*render_device, "Iria - flechas o A/D: mover, espacio o W: saltar",
 	                                     { 1280,  720 }, { 0.0f,  0.0f,  0.0f,  1.0f }, false, SceneKind::Iria));
+	windows.push_back(make_render_window(*render_device, "Cubo - WASD, E/Q, flechas, C: culling, P: pausa",
+	                                     { 1024,  768 }, { 0.0f,  0.0f,  0.0f,  1.0f }, false, SceneKind::Cube));
 
 	const auto color_format = windows.front()->swapchain->color_format();
 	const auto extent       = windows.front()->swapchain->extent();
@@ -701,7 +715,7 @@ int main(int argc, char** argv)
 
 	// El menú usa la fuente de la escena, que se destruye después que él: las
 	// ventanas se vacían al cerrar la última, antes de que acabe main.
-	RenderWindow& iria_window = *windows.back();
+	RenderWindow& iria_window = *windows[2];
 	iria_window.menu = std::make_unique<IriaMenu>(scene.font.get());
 	// "Salir" solo PIDE el cierre (pese al nombre, cancel_close(true) lo marca): la
 	// ventana, y con ella este botón, se destruyen en el bucle, no en mitad del clic.
@@ -715,9 +729,13 @@ int main(int argc, char** argv)
 	for (auto& render_window : windows) {
 		render_window->window.show();
 	}
-	// El teclado va a la ventana con el foco: se lo damos a la de Iria para
-	// poder jugar nada más arrancar.
-	windows.back()->window.request_focus();
+	// La escena del cubo (R5d) crea sus pipelines con el mismo formato de color.
+	RenderWindow& cube_window = *windows[3];
+	cube_window.cube = std::make_unique<CubeScene>(*render_device, color_format);
+
+	// El teclado va a la ventana con el foco: se lo damos a la del cubo (lo
+	// último en probarse; a la de Iria se le da con un clic).
+	cube_window.window.request_focus();
 
 	// Lógica de juego de Iria. Vive fuera de las ventanas: el estado del juego
 	// no es de ninguna ventana (si se cerrase la de Iria, el resto sigue igual).
@@ -766,6 +784,10 @@ int main(int argc, char** argv)
 		// muestra el estado de ESTA vuelta, no el de la anterior.
 		for (auto& render_window : windows)
 		{
+			if (render_window->kind == SceneKind::Cube) {
+				render_window->cube->update(dt, render_window->keyboard);
+				continue;
+			}
 			if (render_window->kind != SceneKind::Iria) {
 				continue;
 			}

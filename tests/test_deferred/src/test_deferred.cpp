@@ -1523,6 +1523,37 @@ static void test_depth_pass(vitreum::Window& window)
 	CHECK(rig.run_frame());
 }
 
+
+// 35. Dos pasadas en el mismo frame (R5d): la escena 3D (limpia color, con
+//     profundidad) y encima el HUD (carga el color, sin profundidad). Comprueba
+//     que se puede grabar sin errores; que la barrera de color ordene las dos
+//     pasadas no lo ve ni la validación de sincronización (vulkan_color_barrier.h).
+static void test_two_passes_load(vitreum::Window& window)
+{
+	std::cout << "[35] dos pasadas: 3D (Clear) + HUD (Load)\n";
+	FrameRig rig(window);
+	const auto extent = rig.swapchain->extent();
+	auto depth = rig.device->create_texture({
+		.width = extent.width, .height = extent.height,
+		.format = luxel::Format::D32_Float,
+		.usage = luxel::TextureUsage::DepthAttachment
+	});
+
+	int frames = 0;
+	for (int i = 0; i < 5; ++i)
+	{
+		auto* frame = rig.begin();
+		if (frame == nullptr) { continue; }
+		auto& cmd = frame->commands();
+		cmd.begin_rendering({ .clear = { 0.1f, 0.2f, 0.3f, 1.0f }, .depth = depth.get() });
+		cmd.end_rendering();
+		cmd.begin_rendering({ .clear = {}, .color_load = luxel::LoadOp::Load });
+		cmd.end_rendering();
+		rig.end(*frame);
+		++frames;
+	}
+	CHECK(frames == 5);
+}
 int main()
 {
 	test_not_destroyed_immediately();
@@ -1574,6 +1605,7 @@ int main()
 	test_depth_texture_invalid_descriptors();
 	test_depth_pipeline_descriptors();
 	test_depth_pass(window);
+	test_two_passes_load(window);
 
 	std::cout << (g_failures == 0 ? "\nTODO OK\n" : "\nHAY FALLOS\n");
 	return g_failures == 0 ? 0 : 1;
