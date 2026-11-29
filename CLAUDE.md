@@ -766,9 +766,8 @@ Este proyecto es para APRENDER, no para conseguir código rápido. Eres mi tutor
   barrera a medias da WRITE_AFTER_WRITE solo con las dos); con ellas el motor
   entero sale limpio. `windows.h` define `small` (no usarlo como nombre).
   `test_deferred` 33 (descriptores) y 34 (pasada con profundidad).
-  Abierto para R5d: un pipeline de `Renderer2D` no vale en una pasada con
-  profundidad; el HUD sobre el 3D pide otra pasada sin borrar el color o un
-  `depth_format` en `Renderer2D`.
+  Un pipeline de `Renderer2D` no vale en una pasada con
+  profundidad: el HUD sobre el 3D va en otra pasada (resuelto en R5d).
   R5c hecho (cámara 3D; los arreglos los escribió el usuario): contrato de
   `Camera3D`: sin girar mira a -Z, +X derecha, +Y arriba; guiñada (`rotation.y`)
   positiva = izquierda (como `rotateY`), cabeceo (`x`) positivo = arriba,
@@ -781,7 +780,29 @@ Este proyecto es para APRENDER, no para conseguir código rápido. Eres mi tutor
   `tests/test_1/src` para probar el controlador; casos 8-13 (ejes, cada giro,
   guiñada + cabeceo sin alabeo, avance horizontal, `rotate` y alabeo). Las
   direcciones esperadas se calculan con senos y cosenos, no con matrices.
-  Siguiente: R5d. Después, opcional: T6 de `docs/ttf-design.md` (kerning con
+  R5d hecho (cubo en `test_1`): RHI: `LoadOp { Clear, Load }` y
+  `RenderingDescriptor::color_load` (por defecto `Clear`; `Load` conserva lo de
+  las pasadas anteriores del frame); `begin_rendering` pone siempre una barrera
+  de color (`vulkan_color_barrier.*`, escrita por el usuario: ColorAttachmentOutput
+  escritura -> lectura|escritura, layout `eColorAttachmentOptimal` sin cambiar,
+  nunca `Undefined`, que dejaría al driver tirar lo dibujado). Comprobado: la
+  validación de sincronización (1.4.359) NO avisa si falta esa barrera entre
+  pasadas del mismo command buffer (sí la de profundidad entre frames).
+  `test_deferred` 35 (3D + HUD con `Load`). `test_1`: cuarta ventana "Cubo"
+  (`SceneKind::Cube`, foco al arrancar): `cube_scene.*` (un pipeline por
+  `CullMode`, D32 rehecha si cambia el tamaño, `Camera3D` + controlador; WASD,
+  E/Q, flechas, C culling, P pausa; HUD en una segunda pasada con `Load` y el
+  `Renderer2D` compartido), `cube_mesh.*` (24 vértices posición + normal, 36
+  índices `uint16`; caras escritas por el usuario, antihorarias vistas desde
+  fuera) y shaders propios en `tests/test_1/shaders/` (`cube_vs.hlsl`: vertex
+  pulling y `mvp` column-major en push constants, 68 bytes; `cube_ps.hlsl`: un
+  color por cara con `face = SV_VertexID / 4`; escritos por el usuario).
+  `frontFace = eCounterClockwise` confirmado: con el cubo parado, `Back` y
+  `None` dan la misma imagen píxel a píxel y `Front` enseña el interior.
+  Trampas vistas: en PowerShell 5.1, `Get-Content`/`Set-Content` estropean los
+  ficheros UTF-8 sin BOM (doble codificación + BOM; editar con Bash/Edit) y una
+  función llamada `Diff` la tapa el alias `diff`.
+  Siguiente: R5e (luz direccional). Después, opcional: T6 de `docs/ttf-design.md` (kerning con
   `kern`, quizá `OS/2` para las métricas de línea).
   Aparcado: más widgets (casillas, deslizadores, menús...) cuando los pida el
   editor.

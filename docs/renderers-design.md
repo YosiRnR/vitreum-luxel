@@ -245,18 +245,22 @@ La UI se divide en dos partes que no conviene mezclar:
     exige que el `depth_format` del pipeline sea el de la pasada. Comprobado
     con la validación de sincronización (hacen falta `VALIDATE_SYNC` y
     `SYNCVAL_SUBMIT_TIME_VALIDATION`).
-    Abierto para R5d: los pipelines de `Renderer2D` no tienen profundidad, así
-    que el HUD sobre el 3D necesita otra pasada que no borre el color (hoy
-    `loadOp` es siempre `Clear`) o un `depth_format` en `Renderer2D`.
+    Los pipelines de `Renderer2D` no tienen profundidad: el HUD sobre el 3D va
+    en otra pasada (resuelto en R5d con `LoadOp::Load`).
   - R5c (hecho): `Camera3D` con vista = Rz(-alabeo) · Rx(-cabeceo) ·
     Ry(-guiñada) · T(-posición), la inversa de cámara = T · Ry · Rx · Rz
     (la guiñada gira alrededor del Y del mundo, el cabeceo alrededor del X de
     la cámara y el alabeo alrededor de la dirección en la que mira).
     `FlyCameraController` con los signos de `rotateY` y `rotate` con el
     cabeceo limitado a `k_max_pitch`. Tests 8-13 en `test_cameras`.
-  - R5d: cubo girando en una ventana de `test_1` (24 vértices, 36 índices,
-    vertex pulling, MVP en push constants, profundidad rehecha al
-    redimensionar, `FlyCameraController`); comprobar el `frontFace` con culling.
+  - R5d (hecho): cubo girando en una ventana de `test_1` (24 vértices, 36
+    índices, vertex pulling, MVP en push constants, profundidad rehecha al
+    redimensionar, `FlyCameraController`). `frontFace = eCounterClockwise`
+    confirmado: con el cubo parado, `Back` da la misma imagen que `None` píxel a
+    píxel y `Front` enseña el interior. HUD sobre el 3D con una segunda pasada:
+    `LoadOp::Load` en `RenderingDescriptor::color_load` y una barrera de color
+    en cada `begin_rendering` (la validación de sincronización no la exige
+    entre pasadas del mismo command buffer, pero la especificación sí).
   - R5e: luz direccional (normales, `Transposed()` para la matriz de normales,
     Lambert + ambiente en lineal; la swapchain es sRGB).
   - R5f: biblioteca `luxel_3d` con `Mesh`, `Material` (tipo = pipeline,
