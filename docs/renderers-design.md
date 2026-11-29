@@ -248,9 +248,12 @@ La UI se divide en dos partes que no conviene mezclar:
     Abierto para R5d: los pipelines de `Renderer2D` no tienen profundidad, así
     que el HUD sobre el 3D necesita otra pasada que no borre el color (hoy
     `loadOp` es siempre `Clear`) o un `depth_format` en `Renderer2D`.
-  - R5c: arreglar `Camera3D` (orden de las rotaciones) y `FlyCameraController`
-    (signos de `flat_forward`/`flat_right`; añadir guiñada y cabeceo limitado),
-    con tests en `test_cameras`.
+  - R5c (hecho): `Camera3D` con vista = Rz(-alabeo) · Rx(-cabeceo) ·
+    Ry(-guiñada) · T(-posición), la inversa de cámara = T · Ry · Rx · Rz
+    (la guiñada gira alrededor del Y del mundo, el cabeceo alrededor del X de
+    la cámara y el alabeo alrededor de la dirección en la que mira).
+    `FlyCameraController` con los signos de `rotateY` y `rotate` con el
+    cabeceo limitado a `k_max_pitch`. Tests 8-13 en `test_cameras`.
   - R5d: cubo girando en una ventana de `test_1` (24 vértices, 36 índices,
     vertex pulling, MVP en push constants, profundidad rehecha al
     redimensionar, `FlyCameraController`); comprobar el `frontFace` con culling.

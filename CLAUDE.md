@@ -769,7 +769,19 @@ Este proyecto es para APRENDER, no para conseguir código rápido. Eres mi tutor
   Abierto para R5d: un pipeline de `Renderer2D` no vale en una pasada con
   profundidad; el HUD sobre el 3D pide otra pasada sin borrar el color o un
   `depth_format` en `Renderer2D`.
-  Siguiente: R5c. Después, opcional: T6 de `docs/ttf-design.md` (kerning con
+  R5c hecho (cámara 3D; los arreglos los escribió el usuario): contrato de
+  `Camera3D`: sin girar mira a -Z, +X derecha, +Y arriba; guiñada (`rotation.y`)
+  positiva = izquierda (como `rotateY`), cabeceo (`x`) positivo = arriba,
+  alabeo (`z`) positivo = la cámara gira antihoraria vista desde detrás. Cámara
+  en el mundo = T · Ry · Rx · Rz, así que la vista es su inversa con el orden al
+  revés: `rotateZ(-z) * rotateX(-x) * rotateY(-y) * translate(-pos)`.
+  `FlyCameraController`: `flat_forward` = (-sin, 0, -cos) y `flat_right` =
+  (cos, 0, -sin) (salen de aplicar `rotateY` a -Z y a +X) y `rotate(yaw, pitch)`
+  con el cabeceo limitado a `k_max_pitch` (1,55 rad). `test_cameras` incluye
+  `tests/test_1/src` para probar el controlador; casos 8-13 (ejes, cada giro,
+  guiñada + cabeceo sin alabeo, avance horizontal, `rotate` y alabeo). Las
+  direcciones esperadas se calculan con senos y cosenos, no con matrices.
+  Siguiente: R5d. Después, opcional: T6 de `docs/ttf-design.md` (kerning con
   `kern`, quizá `OS/2` para las métricas de línea).
   Aparcado: más widgets (casillas, deslizadores, menús...) cuando los pida el
   editor.
