@@ -26,6 +26,7 @@ target_link_libraries(test_deferred
     PRIVATE
         vitreum
         luxel_2d    # Renderer2D (caso 25); arrastra luxel
+        luxel_3d    # Mesh (caso 36)
         Vulkan::Vulkan
 )
 

@@ -8,6 +8,7 @@
 #include <vitreum/vitreum.h>
 #include <luxel/luxel.h>
 #include <luxel/renderer2d.h>
+#include <luxel/mesh.h>
 #include "backends/vulkan/vulkan_device.h"
 #include "backends/vulkan/vulkan_frame_allocator.h"
 #include "backends/vulkan/vulkan_memory_allocator.h"
@@ -1554,6 +1555,8 @@ static void test_two_passes_load(vitreum::Window& window)
 	}
 	CHECK(frames == 5);
 }
+static void test_mesh();   // caso 36, definido al final
+
 int main()
 {
 	test_not_destroyed_immediately();
@@ -1607,6 +1610,46 @@ int main()
 	test_depth_pass(window);
 	test_two_passes_load(window);
 
+	test_mesh();
+
 	std::cout << (g_failures == 0 ? "\nTODO OK\n" : "\nHAY FALLOS\n");
 	return g_failures == 0 ? 0 : 1;
+}
+
+// 36. luxel_3d::Mesh (R5f-1): sube vértices (Storage, con hueco bindless) e
+//     índices uint32 (Index, sin hueco); rechaza mallas mal hechas antes de
+//     crear nada; moverla no duplica referencias y al soltarla no retiene el
+//     device.
+static void test_mesh()
+{
+	std::cout << "[36] luxel_3d::Mesh\n";
+	auto device = make_device();
+	{
+		const luxel::MeshData cube = luxel::make_cube();
+		luxel::Mesh mesh(*device, cube);
+		CHECK(mesh.vertex_count() == 24);
+		CHECK(mesh.index_count() == 36);
+		CHECK(mesh.vertices().bindless_index() != 0);
+		CHECK(mesh.vertices().size() == 24 * sizeof(luxel::Vertex3D));
+		CHECK(mesh.indices().bindless_index() == 0);
+		CHECK(mesh.indices().size() == 36 * sizeof(uint32_t));
+		CHECK(luxel::has_flag(mesh.indices().usage(), luxel::BufferUsage::Index));
+
+		luxel::Mesh moved = std::move(mesh);
+		CHECK(moved.index_count() == 36);
+		CHECK(moved.vertices().ref_count() == 1);
+
+		auto throws = [&](std::span<const luxel::Vertex3D> v, std::span<const uint32_t> i) {
+			try { luxel::Mesh m(*device, v, i); }
+			catch (const std::invalid_argument&) { return true; }
+			return false;
+		};
+		const std::vector<uint32_t> two{ 0, 1 };
+		const std::vector<uint32_t> out_of_range{ 0, 1, 24 };
+		CHECK(throws({}, cube.indices));
+		CHECK(throws(cube.vertices, {}));
+		CHECK(throws(cube.vertices, two));            // no es múltiplo de 3
+		CHECK(throws(cube.vertices, out_of_range));   // 24 no existe
+	}
+	CHECK(device->ref_count() == 1);
 }
