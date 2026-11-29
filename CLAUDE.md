@@ -701,9 +701,26 @@ Este proyecto es para APRENDER, no para conseguir código rápido. Eres mi tutor
   Tests: `test_renderer2d` 9 (rejilla, 'g' en UI y mundo, escala, línea de base
   común) y `test_deferred` 30 (los dos modos, descriptores rotos y `draw_text`).
   `test_1` se ve igual que antes con GDI.
-- Siguiente: T5c de `docs/ttf-design.md` (`test_1` con la fuente propia al lado de
-  la de GDI: `build_atlas` -> RGBA8 blanco con alfa = cobertura -> `BitmapFont` por
-  glifo).
+- Hecho (T5c, T5 completo: `test_1` con la fuente propia): `tests/test_1/src/ttf_font.*`
+  (la única pieza que conoce `luxel_ttf` y `luxel_2d`; `test_1` enlaza con
+  `luxel_ttf`): `load_ttf_font(device, ruta, px_por_em)` lee el `.ttf` con
+  `ifstream` (nullptr si no existe), crea el `ttf::Font`, monta el atlas de Latin-1
+  (32-255) y llama a `make_ttf_bitmap_font` (escrita por el usuario): cobertura ->
+  RGBA8 byte a byte (blanco, alfa = cobertura) y `AtlasGlyph` -> `BitmapFontGlyph`
+  (`left`/`top` a float); los `span` del descriptor apuntan a vectores locales, válido
+  porque el constructor de `BitmapFont` copia. Trampas vistas: `vector(n)` + `push_back`
+  deja n elementos de más (lo cazó la validación del descriptor) y un `uint32_t`
+  `0xFFFFFF00 | c` en little-endian pone la cobertura en R y el alfa a 255 (cajas
+  blancas). `Scene::ttf_font` (`segoeuib.ttf` a 48 px por em, como el `-48` de GDI; si
+  falla, se avisa y se sigue): el HUD de Iria dibuja "¿Jugamos? Ágil ñandú, pájaro y
+  gnomo: 0123" con GDI y debajo con `luxel_ttf`, con etiquetas; se ven casi iguales
+  (tildes, ñ compuesta, colas en la misma línea de base). Pendiente: la de `luxel_ttf`
+  sale algo más grande con el mismo `size`; se sospecha `line_height` de GDI
+  (`tmHeight`, de `OS/2` `usWinAscent`/`usWinDescent`) frente al nuestro (`hhea`), sin
+  comprobar.
+- Siguiente: T6 (opcional) de `docs/ttf-design.md`: kerning con la tabla `kern` (y
+  quizá leer `OS/2` para las métricas de línea). Cambiar el HUD/la UI a la fuente
+  propia queda a elección del usuario.
   Aparcado: R5 (3D) y más widgets (casillas, deslizadores, menús...) cuando los
   pida el editor.
 - Entorno de compilación (para el asistente): desde Git Bash, cargar

@@ -1,6 +1,6 @@
 # Diseño del rasterizador de TrueType (`luxel_ttf`)
 
-> **Estado: T1 a T4, T5a y T5b hechos; siguiente, T5c.** Las decisiones están numeradas (F1-F7) para
+> **Estado: T1 a T5 hechos; queda T6 (opcional).** Las decisiones están numeradas (F1-F7) para
 > poder hablar de ellas una a una.
 
 Leer un fichero `.ttf` y pintar sus letras a mano, sin GDI ni bibliotecas de
@@ -164,7 +164,7 @@ Entre paréntesis, la parte más formativa (la que escribes tú).
   píxeles. (Los compuestos: aplicar el desplazamiento y la escala de cada pieza.)
 - **T4. Rasterizador. (Hecho.)** Cobertura exacta por área acumulada. (El paso de un segmento
   al buffer de cambios: el corazón de todo.)
-- **T5. Atlas y `BitmapFont`.** Estantes, métricas, el modo por glifo de
+- **T5. Atlas y `BitmapFont`. (Hecho.)** Estantes, métricas, el modo por glifo de
   `BitmapFont` y `test_1` con la fuente propia. (Colocar cada letra respecto a la
   línea de base.) En tres partes:
   - **T5a. Atlas por estantes. (Hecho.)** `build_atlas(font, descriptor)` -> `FontAtlas`
@@ -176,7 +176,13 @@ Entre paréntesis, la parte más formativa (la que escribes tú).
     rejilla; los dos acaban en `Glyph` con `bearing` y `size`, más `baseline()`.
     (`place_glyph`: la colocación de cada letra respecto a la línea de base en
     `draw_text`.)
-  - **T5c.** `test_1` con la fuente propia al lado de la de GDI.
+  - **T5c. `test_1` con la fuente propia. (Hecho.)** `tests/test_1/src/ttf_font.*`
+    lee `segoeuib.ttf`, monta el atlas de Latin-1 a 48 px por em y crea la
+    `BitmapFont`; el HUD de Iria compara una frase con GDI y con `luxel_ttf`.
+    (`make_ttf_bitmap_font`: cobertura a RGBA8 byte a byte y el paso de
+    `AtlasGlyph` a `BitmapFontGlyph`.) Pendiente: la de `luxel_ttf` sale algo más
+    grande con el mismo `size`; se sospecha que GDI mide la línea con `OS/2`
+    (`usWinAscent`/`usWinDescent`) y nosotros con `hhea` (sin comprobar).
 - **T6 (opcional). Kerning.** Pares de la tabla `kern` (la "AV" que se junta). GPOS
   es bastante más complejo; se verá si hace falta.
 
