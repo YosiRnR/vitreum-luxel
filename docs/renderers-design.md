@@ -261,8 +261,16 @@ La UI se divide en dos partes que no conviene mezclar:
     `LoadOp::Load` en `RenderingDescriptor::color_load` y una barrera de color
     en cada `begin_rendering` (la validación de sincronización no la exige
     entre pasadas del mismo command buffer, pero la especificación sí).
-  - R5e: luz direccional (normales, `Transposed()` para la matriz de normales,
-    Lambert + ambiente en lineal; la swapchain es sRGB).
+  - R5e (hecho): luz direccional en el cubo de `test_1`. Dos matrices ya no
+    caben en 128 bytes de push constants: MVP, matriz de normales y luz van en
+    `Frame::allocate` (176 bytes) y las push constants (12) dicen dónde.
+    `Matrix4x4::Transposed()`; matriz de normales = inversa traspuesta del
+    modelo (con escala no uniforme el modelo tumba las normales; con una
+    rotación pura da lo mismo). En el VS la normal es una dirección (3x3, sin
+    traslación); en el PS se normaliza otra vez (la interpolación y la escala
+    cambian su longitud: sin normalizar, estirar el cubo cambiaba su brillo),
+    albedo sRGB -> lineal con `pow(c, 2.2)` y Lambert + ambiente. Teclas N
+    (estirar x2 en X) y L (girar la luz). Test 14 de `test_cameras`.
   - R5f: biblioteca `luxel_3d` con `Mesh`, `Material` (tipo = pipeline,
     instancia = struct en storage buffer) y `Renderer3D`
     (`begin`/`submit`/`end`, ordenado por pipeline).

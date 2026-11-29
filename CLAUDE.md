@@ -802,7 +802,21 @@ Este proyecto es para APRENDER, no para conseguir código rápido. Eres mi tutor
   Trampas vistas: en PowerShell 5.1, `Get-Content`/`Set-Content` estropean los
   ficheros UTF-8 sin BOM (doble codificación + BOM; editar con Bash/Edit) y una
   función llamada `Diff` la tapa el alias `diff`.
-  Siguiente: R5e (luz direccional). Después, opcional: T6 de `docs/ttf-design.md` (kerning con
+  R5e hecho (luz direccional; `Transposed()`, la matriz de normales y los
+  shaders los escribió el usuario): el cubo pasa MVP, matriz de normales,
+  dirección HACIA la luz, color de la luz y ambiente en un `CubeFrameData` de
+  176 bytes con `Frame::allocate` (dos matrices ya llenan los 128 bytes de push
+  constants); push constants de 12 bytes (slot y offset de esos datos, slot de
+  vértices). El VS lee las matrices con `load_matrix` (cuatro `Load4` +
+  `transpose`, por estar en buffer) y lleva la normal al mundo con la 3x3
+  (`(float3x3)`, es una dirección). Matriz de normales = `model.Inverted().
+  Transposed()`. El PS pasa el albedo sRGB a lineal (`pow(c, 2.2)`), NORMALIZA
+  la normal y hace Lambert (`max(dot, 0)`) + ambiente. Trampa vista: sin
+  normalizar, estirar el cubo cambiaba el brillo de las caras ±X (la inversa
+  traspuesta de una escala x2 deja su normal de largo 0,5). Teclas N (estirar
+  x2 en X) y L (girar la luz). `test_cameras` caso 14 (traspuesta y la normal
+  perpendicular a la tangente solo con la inversa traspuesta).
+  Siguiente: R5f (`luxel_3d`). Después, opcional: T6 de `docs/ttf-design.md` (kerning con
   `kern`, quizá `OS/2` para las métricas de línea).
   Aparcado: más widgets (casillas, deslizadores, menús...) cuando los pida el
   editor.
