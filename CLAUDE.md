@@ -683,8 +683,27 @@ Este proyecto es para APRENDER, no para conseguir código rápido. Eres mi tutor
   `test_ttf`: 17 casos (16: `pack_shelves`, con 300 al azar por padding; 17: Segoe UI
   negrita 48 px Latin-1 = 191 letras en 512 x 361, 84 % ocupado, cada letra igual
   píxel a píxel que su `rasterize`).
-- Siguiente: T5b de `docs/ttf-design.md` (modo por glifo de `BitmapFont`, colocando
-  cada letra respecto a la línea de base) y T5c (`test_1` con la fuente propia).
+- Hecho (T5b, `BitmapFont` por glifo; `luxel_2d` sigue sin conocer `luxel_ttf`):
+  segundo constructor con `BitmapFontPackedDescriptor` (atlas RGBA8, `glyphs` =
+  `BitmapFontGlyph` {codepoint, rectángulo x/y/ancho/alto en el atlas, `left`/`top`
+  desde el lápiz sobre la línea de base con +Y abajo, avance}, ordenadas y sin repetir;
+  `ascent`, `line_height`, `fallback`); valida (desordenados/repetidos, fuera del
+  atlas, sin glifos, fallback ausente) antes de subir la textura. Los dos modos acaban
+  en `Glyph` {UV, `bearing`, `size` (0x0 = sin dibujo), avance} y `baseline()`; la
+  rejilla es el caso `baseline = 0`, `bearing = (-padding, -padding)` y el espacio con
+  tamaño 0. Búsqueda única: `m_codepoints` ordenado + `lower_bound`. Fuera
+  `cell_width`/`cell_height`/`padding()` y `glyph_center` de `ui_space.h`.
+  `draw_text` salta lo que no tiene dibujo y coloca con
+  `detail::place_glyph(pen, baseline, bearing, size, scale, y_sign)`
+  (`luxel_2d/src/glyph_layout.*`, sin GPU, escrita por el usuario: escala lo que viene
+  en px de la fuente, esquina = `pen.y - y_sign * (baseline + bearing.y)`, centro con
+  `rect_center`); `test_renderer2d` compila ese `.cpp` (no enlaza con nada).
+  Tests: `test_renderer2d` 9 (rejilla, 'g' en UI y mundo, escala, línea de base
+  común) y `test_deferred` 30 (los dos modos, descriptores rotos y `draw_text`).
+  `test_1` se ve igual que antes con GDI.
+- Siguiente: T5c de `docs/ttf-design.md` (`test_1` con la fuente propia al lado de
+  la de GDI: `build_atlas` -> RGBA8 blanco con alfa = cobertura -> `BitmapFont` por
+  glifo).
   Aparcado: R5 (3D) y más widgets (casillas, deslizadores, menús...) cuando los
   pida el editor.
 - Entorno de compilación (para el asistente): desde Git Bash, cargar
