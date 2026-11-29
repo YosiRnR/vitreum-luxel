@@ -11,12 +11,15 @@ add_executable(test_1
     "src/iria_menu.h"
     "src/gdi_font_atlas.h"
     "src/gdi_font_atlas.cpp"
+    "src/ttf_font.h"
+    "src/ttf_font.cpp"
 )
 
 target_link_libraries(test_1
     PRIVATE
         vitreum
         luxel_ui    # arrastra luxel_2d y luxel (los enlaza como PUBLIC)
+        luxel_ttf   # el rasterizador propio (ttf_font.cpp)
         gdi32       # GDI de Win32: genera el atlas de la fuente (gdi_font_atlas.cpp)
 )
 

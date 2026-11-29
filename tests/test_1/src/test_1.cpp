@@ -19,6 +19,7 @@
 #include "keyboard_state.h"
 #include "iria_controller.h"
 #include "gdi_font_atlas.h"
+#include "ttf_font.h"
 #include "iria_menu.h"
 #include "ui_events.h"
 
@@ -138,6 +139,9 @@ struct Scene
 	// Fuente para el HUD, con el atlas generado por GDI al arrancar. unique_ptr
 	// porque BitmapFont no tiene constructor por defecto (y Scene sí lo necesita).
 	std::unique_ptr<luxel::BitmapFont> font;
+	// La misma fuente con el rasterizador propio (luxel_ttf, T5c), para compararlas.
+	// nullptr si no se encuentra el .ttf.
+	std::unique_ptr<luxel::BitmapFont> ttf_font;
 };
 
 // Hoja de sprites de prueba: 4x4 celdas de 8x8 píxeles (textura de 32x32).
@@ -308,6 +312,19 @@ static Scene create_scene(luxel::Device& device)
 		.advances        = atlas.advances,
 		.line_height     = atlas.line_height
 	});
+
+	// La misma fuente y tamaño (48 px por em, como el -48 de CreateFontW), pero
+	// rasterizada por luxel_ttf. Si el .ttf no está, el HUD no la usa; si falla al
+	// leerla, se avisa y se sigue sin ella.
+	try {
+		scene.ttf_font = load_ttf_font(device, "C:/Windows/Fonts/segoeuib.ttf", 48.0f);
+		if (!scene.ttf_font) {
+			std::cout << "No hay C:/Windows/Fonts/segoeuib.ttf (o aun no se crea la fuente): sin comparativa\n";
+		}
+	}
+	catch (const std::exception& e) {
+		std::cout << "No se pudo cargar la fuente TTF: " << e.what() << "\n";
+	}
 
 	return scene;
 }
@@ -517,11 +534,31 @@ static void draw_iria_hud(luxel::Renderer2D& r2d, const Scene& scene, const Iria
 
 	// Texto con una sombra: el mismo texto, negro semitransparente y un poco
 	// desplazado abajo a la derecha (en la UI, abajo es SUMAR Y), una capa por debajo.
-	const auto shadowed_text = [&](std::u8string_view text, luxel::math::Vector2f top_left, float size, luxel::Color color) {
+	const auto shadowed_text_with = [&](const luxel::BitmapFont& with, std::u8string_view text,
+	                                    luxel::math::Vector2f top_left, float size, luxel::Color color) {
 		const float offset = std::max(1.0f, size * 0.05f);
-		r2d.draw_text(font, text, { top_left.x + offset, top_left.y + offset }, size, { 0.0f, 0.0f, 0.0f, 0.55f }, 1);
-		r2d.draw_text(font, text, top_left, size, color, 2);
+		r2d.draw_text(with, text, { top_left.x + offset, top_left.y + offset }, size, { 0.0f, 0.0f, 0.0f, 0.55f }, 1);
+		r2d.draw_text(with, text, top_left, size, color, 2);
 	};
+	const auto shadowed_text = [&](std::u8string_view text, luxel::math::Vector2f top_left, float size, luxel::Color color) {
+		shadowed_text_with(font, text, top_left, size, color);
+	};
+
+	// T5c: la misma frase con las dos fuentes, una encima de otra, para comparar a
+	// ojo (tamaño, línea de base, suavizado, tildes y colas: j g ñ Á ¿).
+	if (scene.ttf_font)
+	{
+		const std::u8string_view sample = u8"¿Jugamos? Ágil ñandú, pájaro y gnomo: 0123";
+		const float sample_size = 40.0f;
+		const float sample_y = margin + 94.0f + 4.0f * 32.0f + 24.0f;   // bajo los controles
+		shadowed_text(sample, { margin, sample_y }, sample_size, { 1.0f, 1.0f, 1.0f, 1.0f });
+		shadowed_text_with(*scene.ttf_font, sample, { margin, sample_y + sample_size }, sample_size,
+		                   { 0.7f, 0.9f, 1.0f, 1.0f });
+		shadowed_text(u8"GDI", { margin + font.measure(sample) * (sample_size / font.line_height()) + 16.0f, sample_y },
+		              sample_size * 0.6f, { 1.0f, 1.0f, 1.0f, 0.8f });
+		shadowed_text(u8"luxel_ttf", { margin + font.measure(sample) * (sample_size / font.line_height()) + 16.0f,
+		                               sample_y + sample_size }, sample_size * 0.6f, { 0.7f, 0.9f, 1.0f, 0.8f });
+	}
 
 	// El saludo, con el nombre de la caja del menú.
 	const std::u8string greeting = name.empty() ? std::u8string(u8"¡Hola!") : u8"¡Hola, " + std::u8string(name) + u8"!";
