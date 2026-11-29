@@ -746,7 +746,30 @@ Este proyecto es para APRENDER, no para conseguir código rápido. Eres mi tutor
   profundidad (mapas de sombras), así que rechazar `Sampled` + D32 es regla
   NUESTRA y la tiene que poner la validación. `test_deferred` 31 (D32 sin hueco,
   D24S8 según la GPU, diferida) y 32 (reglas).
-  Siguiente: R5b. Después, opcional: T6 de `docs/ttf-design.md` (kerning con
+  R5b hecho (profundidad en la pasada y el pipeline): `CompareOp` y `CullMode`
+  en `types.h`; `GraphicsPipelineDescriptor` con `cull_mode`, `depth_format`,
+  `depth_test`, `depth_write` y `depth_compare` (`create_graphics_pipeline`
+  rechaza test/escritura sin formato, un formato que no es de profundidad o que
+  la GPU no admite como adjunto, y escritura sin test: Vulkan no escribe si el
+  test está apagado). `frontFace = eCounterClockwise` (por comprobar en R5d).
+  `RenderingDescriptor` con `Texture* depth` y `clear_depth` (1 por defecto);
+  `begin_rendering` comprueba uso `DepthAttachment` y tamaño = swapchain antes
+  de grabar, pone la barrera y el adjunto (`Clear`, `DontCare`; con stencil
+  también `pStencilAttachment`). `bind_pipeline` lanza `logic_error` si el
+  `depth_format` del pipeline no es el de la pasada. `vulkan_depth.*`:
+  `depth_attachment_layout` y, escritas por el usuario,
+  `to_vk_depth_stencil_state` y `depth_attachment_barrier` (una textura para dos
+  frames en vuelo: espera a early/late fragment tests del anterior, desde
+  `Undefined`). Para ver los peligros entre envíos hacen falta
+  `VK_KHRONOS_VALIDATION_VALIDATE_SYNC=true` Y
+  `VK_KHRONOS_VALIDATION_SYNCVAL_SUBMIT_TIME_VALIDATION=true` (comprobado: una
+  barrera a medias da WRITE_AFTER_WRITE solo con las dos); con ellas el motor
+  entero sale limpio. `windows.h` define `small` (no usarlo como nombre).
+  `test_deferred` 33 (descriptores) y 34 (pasada con profundidad).
+  Abierto para R5d: un pipeline de `Renderer2D` no vale en una pasada con
+  profundidad; el HUD sobre el 3D pide otra pasada sin borrar el color o un
+  `depth_format` en `Renderer2D`.
+  Siguiente: R5c. Después, opcional: T6 de `docs/ttf-design.md` (kerning con
   `kern`, quizá `OS/2` para las métricas de línea).
   Aparcado: más widgets (casillas, deslizadores, menús...) cuando los pida el
   editor.

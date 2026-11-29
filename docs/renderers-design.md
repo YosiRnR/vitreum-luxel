@@ -162,8 +162,7 @@ La UI se divide en dos partes que no conviene mezclar:
 ## Lo que le falta hoy al RHI
 
 - ~~**Blending**~~: hecho en R1b.
-- **Profundidad**: textura de profundidad hecha en R5a; falta usarla como
-  adjunto y el estado de profundidad del pipeline (R5b).
+- ~~**Profundidad**~~: textura en R5a; adjunto y estado del pipeline en R5b.
 - ~~**Shaders incrustados**~~: hecho en R1a.
 
 ## Plan de hitos
@@ -238,10 +237,17 @@ La UI se divide en dos partes que no conviene mezclar:
     datos ni hueco bindless), validación de la API aparte del backend
     (`texture_validation.*`) y soporte del formato comprobado por la GPU
     (D24S8 no existe en AMD: usar D32).
-  - R5b: `RenderingDescriptor` con `Texture* depth` y `clear_depth`; barrera de
-    profundidad (una sola textura para dos frames en vuelo: esperar a la
-    escritura del frame anterior); en el pipeline `depth_format`, test/escritura
-    con `CompareOp` y `CullMode` (`frontFace` interno, según el contrato).
+  - R5b (hecho): `RenderingDescriptor` con `Texture* depth` y `clear_depth`;
+    barrera de profundidad (una sola textura para dos frames en vuelo: esperar
+    a la escritura del frame anterior en early/late fragment tests, desde
+    `Undefined`); en el pipeline `depth_format`, test/escritura con `CompareOp`
+    y `CullMode` (`frontFace` interno, según el contrato). `bind_pipeline`
+    exige que el `depth_format` del pipeline sea el de la pasada. Comprobado
+    con la validación de sincronización (hacen falta `VALIDATE_SYNC` y
+    `SYNCVAL_SUBMIT_TIME_VALIDATION`).
+    Abierto para R5d: los pipelines de `Renderer2D` no tienen profundidad, así
+    que el HUD sobre el 3D necesita otra pasada que no borre el color (hoy
+    `loadOp` es siempre `Clear`) o un `depth_format` en `Renderer2D`.
   - R5c: arreglar `Camera3D` (orden de las rotaciones) y `FlyCameraController`
     (signos de `flat_forward`/`flat_right`; añadir guiñada y cabeceo limitado),
     con tests en `test_cameras`.
