@@ -40,8 +40,8 @@ namespace luxel::vulkan
 	{
 		using enum vk::PipelineStageFlagBits2;
 
-		// La prueba de profundidad ocurre en los estados eEarlyFragmentTests y eLateFragmentTests creo
-		// No conservamos el contenido previo porque se limpia la empezar la pasada
+		// La prueba de profundidad ocurre en los estados eEarlyFragmentTests y eLateFragmentTests
+		// No conservamos el contenido previo porque se limpia al empezar la pasada
 		return vk::ImageMemoryBarrier2{
 			.srcStageMask     = eEarlyFragmentTests | eLateFragmentTests,
 			.srcAccessMask    = vk::AccessFlagBits2::eDepthStencilAttachmentRead | vk::AccessFlagBits2::eDepthStencilAttachmentWrite,

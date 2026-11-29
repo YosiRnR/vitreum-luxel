@@ -124,8 +124,8 @@ namespace luxel
 		// 1. Matriz de Vista: Invertimos la posición y rotación de la cámara para mover el mundo
 		math::Matrix4x4 translation = math::Matrix4x4::translate({ -m_position.x, -m_position.y, -m_position.z });
 
-		// Combinamos las rotaciones en 3D (Simplificado: puedes usar tus métodos rotateX/Y/Z combinados)
-		math::Matrix4x4 rotation = math::Matrix4x4::rotateY(-m_rotation.y) * math::Matrix4x4::rotateX(-m_rotation.x);
+		// Combinamos las rotaciones en 3D
+		math::Matrix4x4 rotation = math::Matrix4x4::rotateZ(-m_rotation.z) * math::Matrix4x4::rotateX(-m_rotation.x) * math::Matrix4x4::rotateY(-m_rotation.y);
 
 		m_view_matrix = rotation * translation;
 

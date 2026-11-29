@@ -13,6 +13,7 @@
 #include <luxel/cameras.h>
 #include <luxel/math/vectors.h>
 #include <luxel/math/matrix4.h>
+#include "fly_camera_controller.h"
 #include <iostream>
 #include <cmath>
 #include <numbers>
@@ -143,6 +144,177 @@ static void test_rotate_z_counter_clockwise()
 	CHECK(near(y.x, -1.0f) && near(y.y, 0.0f));
 }
 
+// ---------------------------------------------------------------------------
+// R5c: Camera3D y FlyCameraController.
+//
+// Contrato (mano derecha, como perspective):
+//   - Sin girar, la camara mira hacia -Z con +Y arriba y +X a la derecha.
+//   - Guinada (rotation.y) positiva = girar a la izquierda (antihorario visto
+//     desde +Y, como rotateY). Cabeceo (rotation.x) positivo = mirar arriba.
+//   - La guinada gira alrededor del eje Y del MUNDO y el cabeceo alrededor del
+//     eje X de la CAMARA ya girada: el horizonte nunca se inclina.
+// ---------------------------------------------------------------------------
+
+using luxel::math::Vector3f;
+
+namespace
+{
+	constexpr float k_pi = std::numbers::pi_v<float>;
+
+	// Punto del mundo -> NDC (tras dividir por w). z en [0, 1] si esta entre near y far.
+	Vector3f project(const luxel::Camera3D& camera, const Vector3f& p)
+	{
+		const Vector4f clip = camera.view_proj_matrix() * Vector4f{ p.x, p.y, p.z, 1.0f };
+		return { clip.x / clip.w, clip.y / clip.w, clip.z / clip.w };
+	}
+
+	bool is_centered(const Vector3f& ndc)
+	{
+		return near(ndc.x, 0.0f) && near(ndc.y, 0.0f) && ndc.z > 0.0f && ndc.z < 1.0f;
+	}
+
+	// Direcciones de una camara con esa guinada y ese cabeceo, calculadas a mano
+	// (sin matrices) para no comprobar el codigo con el mismo codigo.
+	Vector3f expected_forward(float yaw, float pitch)
+	{
+		return { -std::sin(yaw) * std::cos(pitch), std::sin(pitch), -std::cos(yaw) * std::cos(pitch) };
+	}
+
+	Vector3f expected_right(float yaw)
+	{
+		return { std::cos(yaw), 0.0f, -std::sin(yaw) };
+	}
+
+	luxel::Camera3D make_camera3d()
+	{
+		return luxel::Camera3D{ 60.0f, 800.0f, 600.0f, 0.1f, 100.0f };
+	}
+}
+
+// 8. Sin girar: mira a -Z; +X a la derecha y +Y arriba en pantalla.
+static void test_camera3d_default_axes()
+{
+	std::cout << "[8] Camera3D sin girar: mira a -Z, +X derecha, +Y arriba\n";
+	luxel::Camera3D camera = make_camera3d();
+	camera.set_position({ 0.0f, 0.0f, 0.0f });
+
+	CHECK(is_centered(project(camera, { 0.0f, 0.0f, -5.0f })));
+	CHECK(project(camera, { 1.0f, 0.0f, -5.0f }).x > 0.0f);
+	CHECK(project(camera, { 0.0f, 1.0f, -5.0f }).y > 0.0f);
+	// Detras de la camara: w negativo (no se dibuja).
+	const Vector4f behind = camera.view_proj_matrix() * Vector4f{ 0.0f, 0.0f, 5.0f, 1.0f };
+	CHECK(behind.w < 0.0f);
+}
+
+// 9. Guinada y cabeceo por separado.
+static void test_camera3d_yaw_and_pitch()
+{
+	std::cout << "[9] Camera3D: guinada positiva = izquierda, cabeceo positivo = arriba\n";
+	luxel::Camera3D camera = make_camera3d();
+	camera.set_position({ 0.0f, 0.0f, 0.0f });
+
+	camera.set_rotation({ 0.0f, k_pi * 0.5f, 0.0f });  // 90 grados a la izquierda
+	CHECK(is_centered(project(camera, { -5.0f, 0.0f, 0.0f })));
+	CHECK(project(camera, { -5.0f, 0.0f, -1.0f }).x > 0.0f);  // lo que estaba delante queda a la derecha
+
+	camera.set_rotation({ k_pi * 0.25f, 0.0f, 0.0f }); // 45 grados arriba
+	CHECK(is_centered(project(camera, { 0.0f, 5.0f, -5.0f })));
+}
+
+// 10. Las dos a la vez (el fallo del orden de las rotaciones): girar y luego
+//     mirar arriba no debe inclinar el horizonte.
+static void test_camera3d_yaw_then_pitch()
+{
+	std::cout << "[10] Camera3D: guinada + cabeceo sin alabeo\n";
+	luxel::Camera3D camera = make_camera3d();
+	const Vector3f eye{ 2.0f, 1.0f, 3.0f };
+	camera.set_position(eye);
+
+	const float rotations[][2] = { { k_pi * 0.5f, k_pi * 0.25f }, { 0.7f, -0.4f }, { -2.5f, 1.2f }, { 3.0f, 0.3f } };
+	for (const auto& r : rotations) {
+		const float yaw = r[0];
+		const float pitch = r[1];
+		camera.set_rotation({ pitch, yaw, 0.0f });
+
+		// Lo que tiene delante sale en el centro...
+		CHECK(is_centered(project(camera, eye + expected_forward(yaw, pitch) * 5.0f)));
+		// ...lo que tiene a su derecha (horizontal) sale a la derecha, a la
+		// altura del centro: si la camara alabease, y no seria 0.
+		const Vector3f right_point = eye + expected_forward(yaw, pitch) * 5.0f + expected_right(yaw);
+		const Vector3f ndc = project(camera, right_point);
+		CHECK(ndc.x > 0.0f);
+		CHECK(near(ndc.y, 0.0f));
+	}
+}
+
+// 11. El controlador se mueve hacia donde mira la camara (en horizontal).
+static void test_fly_controller_moves_where_it_looks()
+{
+	std::cout << "[11] FlyCameraController: adelante y derecha segun la guinada\n";
+	luxel::Camera3D camera = make_camera3d();
+	FlyCameraController controller{ camera, 1.0f }; // 1 unidad por segundo
+
+	for (float yaw : { 0.0f, k_pi * 0.5f, 0.7f, -2.5f }) {
+		camera.set_position({ 0.0f, 0.0f, 0.0f });
+		camera.set_rotation({ 0.3f, yaw, 0.0f }); // con cabeceo: el avance sigue siendo horizontal
+
+		controller.move_forward(2.0f);
+		const Vector3f f = camera.position();
+		CHECK(near(f.x, -2.0f * std::sin(yaw)) && near(f.y, 0.0f) && near(f.z, -2.0f * std::cos(yaw)));
+
+		camera.set_position({ 0.0f, 0.0f, 0.0f });
+		controller.move_right(1.0f);
+		const Vector3f r = camera.position();
+		CHECK(near(r.x, std::cos(yaw)) && near(r.y, 0.0f) && near(r.z, -std::sin(yaw)));
+	}
+}
+
+// 12. rotate suma a la guinada y al cabeceo, con el cabeceo limitado.
+static void test_fly_controller_rotate()
+{
+	std::cout << "[12] FlyCameraController::rotate y limite del cabeceo\n";
+	luxel::Camera3D camera = make_camera3d();
+	FlyCameraController controller{ camera };
+	camera.set_rotation({ 0.1f, 0.2f, 0.0f });
+
+	controller.rotate(0.5f, 0.25f);
+	CHECK(near(camera.rotation().y, 0.7f));
+	CHECK(near(camera.rotation().x, 0.35f));
+	CHECK(near(camera.rotation().z, 0.0f));
+
+	controller.rotate(0.0f, 10.0f);
+	CHECK(near(camera.rotation().x, FlyCameraController::k_max_pitch));
+	controller.rotate(0.0f, -20.0f);
+	CHECK(near(camera.rotation().x, -FlyCameraController::k_max_pitch));
+	CHECK(near(camera.rotation().y, 0.7f)); // el cabeceo no toca la guinada
+}
+
+// 13. El alabeo (rotation.z) gira la imagen alrededor de la direccion en la
+//     que se mira: NO cambia lo que queda en el centro. Positivo = la camara
+//     gira en sentido antihorario visto desde detras (su "arriba" se inclina a
+//     su izquierda), asi que el mundo se ve girar en sentido horario.
+static void test_camera3d_roll()
+{
+	std::cout << "[13] Camera3D: el alabeo no cambia hacia donde se mira\n";
+	luxel::Camera3D camera = make_camera3d();
+	const Vector3f eye{ 2.0f, 1.0f, 3.0f };
+	camera.set_position(eye);
+
+	const float yaw = 0.7f;
+	const float pitch = -0.4f;
+	const float roll = 0.5f;
+	camera.set_rotation({ pitch, yaw, roll });
+
+	const Vector3f ahead = eye + expected_forward(yaw, pitch) * 5.0f;
+	CHECK(is_centered(project(camera, ahead)));
+
+	// Con alabeo positivo, un punto a la derecha (horizontal) de lo que se
+	// mira sube en pantalla: el horizonte gira en sentido horario en la imagen.
+	const Vector3f ndc = project(camera, ahead + expected_right(yaw));
+	CHECK(ndc.x > 0.0f);
+	CHECK(ndc.y < 0.0f);
+}
+
 int main()
 {
 	test_world_corners_to_screen();
@@ -152,6 +324,12 @@ int main()
 	test_camera_zoom();
 	test_round_trip();
 	test_rotate_z_counter_clockwise();
+	test_camera3d_default_axes();
+	test_camera3d_yaw_and_pitch();
+	test_camera3d_yaw_then_pitch();
+	test_fly_controller_moves_where_it_looks();
+	test_fly_controller_rotate();
+	test_camera3d_roll();
 
 	std::cout << (g_failures == 0 ? "\nTODO OK\n" : "\nHAY FALLOS\n");
 	return g_failures == 0 ? 0 : 1;

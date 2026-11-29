@@ -13,6 +13,13 @@ target_link_libraries(test_cameras
         luxel
 )
 
+# R5c: FlyCameraController es de la aplicacion (solo cabecera, solo API
+# publica); se prueba aqui junto a la camara que mueve.
+target_include_directories(test_cameras
+    PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/../test_1/src
+)
+
 target_compile_features(test_cameras PRIVATE cxx_std_20)
 
 set_target_properties(test_cameras PROPERTIES
