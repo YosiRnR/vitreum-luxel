@@ -5,6 +5,7 @@
 #include "vulkan_device.h"
 #include "vulkan_format.h"
 #include "vulkan_staging_buffer.h"
+#include "vulkan_texture_usage.h"
 #include <span>
 #include <cstddef>
 #include <cstdint>
@@ -27,7 +28,7 @@ namespace luxel::vulkan
 			.arrayLayers   = 1,
 			.samples       = vk::SampleCountFlagBits::e1,
 			.tiling        = vk::ImageTiling::eOptimal,
-			.usage         = vk::ImageUsageFlagBits::eSampled | vk::ImageUsageFlagBits::eTransferDst,
+			.usage         = to_vk_image_usage(texture_desc.usage),
 			.sharingMode   = vk::SharingMode::eExclusive,
 			.initialLayout = vk::ImageLayout::eUndefined
 		};
@@ -46,7 +47,7 @@ namespace luxel::vulkan
 			.viewType = vk::ImageViewType::e2D,
 			.format   = to_vk_format(texture_desc.format),
 			.subresourceRange = {
-				.aspectMask     = vk::ImageAspectFlagBits::eColor,
+				.aspectMask     = to_vk_image_aspect(texture_desc.format),
 				.baseMipLevel   = 0,
 				.levelCount     = texture_desc.mip_levels,
 				.baseArrayLayer = 0,
@@ -54,6 +55,13 @@ namespace luxel::vulkan
 			}
 		};
 		m_view = vk::raii::ImageView(m_ref_device->logical_device(), view_info);
+
+		// Una textura de profundidad no lleva datos ni hueco bindless: nadie la
+		// muestrea (todavía; un mapa de sombras sería Sampled | DepthAttachment).
+		// Se queda en layout Undefined; la pasada que la use hace la transición.
+		if (!has_flag(texture_desc.usage, TextureUsage::Sampled)) {
+			return;
+		}
 
 		upload(texture_desc.initial_data);
 
@@ -83,7 +91,7 @@ namespace luxel::vulkan
 				.dstQueueFamilyIndex = vk::QueueFamilyIgnored,
 				.image            = *m_image,
 				.subresourceRange = {
-					.aspectMask     = vk::ImageAspectFlagBits::eColor,
+					.aspectMask     = to_vk_image_aspect(format()),
 					.baseMipLevel   = 0,
 					.levelCount     = 1,
 					.baseArrayLayer = 0,
@@ -105,7 +113,7 @@ namespace luxel::vulkan
 					.bufferRowLength   = 0,
 					.bufferImageHeight = 0,
 					.imageSubresource{
-						.aspectMask     = vk::ImageAspectFlagBits::eColor,
+						.aspectMask     = to_vk_image_aspect(format()),
 						.mipLevel       = 0,
 						.baseArrayLayer = 0,
 						.layerCount     = 1
@@ -126,7 +134,7 @@ namespace luxel::vulkan
 				.dstQueueFamilyIndex = vk::QueueFamilyIgnored,
 				.image            = *m_image,
 				.subresourceRange = {
-					.aspectMask     = vk::ImageAspectFlagBits::eColor,
+					.aspectMask     = to_vk_image_aspect(format()),
 					.baseMipLevel   = 0,
 					.levelCount     = 1,
 					.baseArrayLayer = 0,

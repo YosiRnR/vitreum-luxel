@@ -19,6 +19,8 @@
 #include "vulkan_bindless_table.h"
 #include "vulkan_frame_allocator.h"
 #include "vulkan_memory_allocator.h"
+#include "vulkan_format.h"
+#include "../../texture_validation.h"
 #include <set>
 #include <ranges>
 #include <vector>
@@ -252,20 +254,25 @@ namespace luxel::vulkan
 
 	Ref<Texture> VulkanDevice::create_texture(const TextureDescriptor& texture_desc)
 	{
-		uint8_t bpp = format_bytes_per_pixel(texture_desc.format);
+		// 1. Reglas de la API (no dependen de la GPU).
+		validate_texture_descriptor(texture_desc);
 
-		if (texture_desc.width == 0 || texture_desc.height == 0 || bpp == 0) {
-			throw std::runtime_error("El tamaño de la textura no puede ser cero");
+		// 2. ¿Soporta ESTA GPU el formato para ese uso? Ejemplo real: las GPU de
+		//    AMD no admiten D24_UNorm_S8_UInt como adjunto de profundidad; D32_Float
+		//    sí está en todas las de escritorio. La imagen es "optimal", así que se
+		//    miran las capacidades con tiling óptimo.
+		vk::FormatFeatureFlags required{};
+		if (has_flag(texture_desc.usage, TextureUsage::Sampled)) {
+			required |= vk::FormatFeatureFlagBits::eSampledImage | vk::FormatFeatureFlagBits::eTransferDst;
 		}
-		if (texture_desc.usage != TextureUsage::Sampled) {
-			throw std::runtime_error("Solo soportado el modo de creación de texturas 'Sampled' por ahora");
+		if (has_flag(texture_desc.usage, TextureUsage::DepthAttachment)) {
+			required |= vk::FormatFeatureFlagBits::eDepthStencilAttachment;
 		}
-		if (texture_desc.mip_levels != 1) {
-			throw std::runtime_error("Solo soportado número de mip levels a 1 por ahora");
+		const vk::FormatProperties props = m_physical_device.getFormatProperties(to_vk_format(texture_desc.format));
+		if ((props.optimalTilingFeatures & required) != required) {
+			throw std::runtime_error("La GPU no soporta ese formato de textura para el uso pedido");
 		}
-		if (texture_desc.initial_data.size() <= 0 || texture_desc.initial_data.size() != static_cast<size_t>(texture_desc.width) * texture_desc.height * bpp) {
-			throw std::runtime_error("El tamaño de la imagen de la textura no coincide con los datos informados");
-		}
+
 		return VulkanTexture::create(Ref<VulkanDevice>(this), texture_desc);
 	}
 

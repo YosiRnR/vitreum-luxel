@@ -10,8 +10,9 @@ namespace luxel
 {
 	enum class TextureUsage : uint32_t
 	{
-		None = 0,
-		Sampled = 1 << 0
+		None            = 0,
+		Sampled         = 1 << 0,   // se lee desde los shaders (con hueco bindless)
+		DepthAttachment = 1 << 1    // adjunto de profundidad en begin_rendering (sin hueco)
 	};
 
 	template<>
@@ -25,6 +26,9 @@ namespace luxel
 		Format format{ Format::Undefined };
 		TextureUsage usage{ TextureUsage::Sampled };
 		uint32_t mip_levels{ 1 };
+
+		// Con Sampled es obligatorio (ancho * alto * bytes por píxel exactos).
+		// Con DepthAttachment va vacío: la GPU la limpia al empezar cada pasada.
 		std::span<const std::byte> initial_data;
 	};
 

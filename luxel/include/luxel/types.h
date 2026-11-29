@@ -65,6 +65,18 @@ namespace luxel
 		return 0;
 	}
 
+	// true si el formato guarda profundidad (con o sin stencil).
+	inline constexpr bool is_depth_format(Format format)
+	{
+		return format == Format::D32_Float || format == Format::D24_UNorm_S8_UInt;
+	}
+
+	// true si además lleva stencil.
+	inline constexpr bool has_stencil(Format format)
+	{
+		return format == Format::D24_UNorm_S8_UInt;
+	}
+
 	enum class PrimitiveTopology : uint8_t
 	{
 		TriangleList,

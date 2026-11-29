@@ -1279,6 +1279,100 @@ static void test_bitmap_font_packed(vitreum::Window& window)
 	}
 }
 
+// 31. Textura de profundidad (R5a): sin datos, sin hueco bindless y con
+//     destruccion diferida. D24S8 puede no existir en la GPU (AMD): en ese caso
+//     create_texture debe lanzar, y debe crearse si la GPU lo soporta.
+static void test_depth_texture(vitreum::Window& window)
+{
+	std::cout << "[31] textura de profundidad\n";
+	FrameRig rig(window);
+	auto& vk_device = *static_cast<luxel::vulkan::VulkanDevice*>(rig.device.get());
+	const uint32_t base_refs = rig.device->ref_count();
+
+	try {
+		auto depth = rig.device->create_texture({
+			.width = 640, .height = 480,
+			.format = luxel::Format::D32_Float,
+			.usage = luxel::TextureUsage::DepthAttachment
+		});
+		CHECK(depth->width() == 640 && depth->height() == 480);
+		CHECK(depth->format() == luxel::Format::D32_Float);
+		CHECK(depth->usage() == luxel::TextureUsage::DepthAttachment);
+		CHECK(depth->bindless_index() == 0);   // nadie la muestrea: sin hueco
+		CHECK(rig.run_frame());
+	}
+	catch (const std::exception& e) {
+		std::cout << "     excepcion: " << e.what() << "\n";
+		CHECK(!"D32_Float como DepthAttachment debe poder crearse");
+		return;
+	}
+
+	const auto props = vk_device.physical_device().getFormatProperties(vk::Format::eD24UnormS8Uint);
+	const bool d24_supported = static_cast<bool>(props.optimalTilingFeatures & vk::FormatFeatureFlagBits::eDepthStencilAttachment);
+	bool d24_created = false;
+	try {
+		auto depth = rig.device->create_texture({
+			.width = 64, .height = 64,
+			.format = luxel::Format::D24_UNorm_S8_UInt,
+			.usage = luxel::TextureUsage::DepthAttachment
+		});
+		d24_created = depth->bindless_index() == 0;
+	}
+	catch (const std::runtime_error&) {
+		d24_created = false;
+	}
+	CHECK(d24_created == d24_supported);
+	std::cout << "     D24S8 " << (d24_supported ? "soportado" : "no soportado") << " en esta GPU\n";
+
+	CHECK(rig.run_frame());
+	CHECK(rig.run_frame());
+	CHECK(rig.run_frame());   // ya se han destruido las encoladas
+	CHECK(rig.device->ref_count() == base_refs);   // las texturas ya no retienen el device
+}
+
+// 32. create_texture con las reglas de R5a (validate_texture_descriptor).
+static void test_depth_texture_invalid_descriptors()
+{
+	std::cout << "[32] create_texture: reglas de color y profundidad\n";
+	auto device = make_device();
+
+	const auto data = make_texture_data(4, 4);   // 4*4*4 bytes
+	const luxel::TextureDescriptor depth{
+		.width = 4, .height = 4,
+		.format = luxel::Format::D32_Float,
+		.usage = luxel::TextureUsage::DepthAttachment
+	};
+	const luxel::TextureDescriptor color{
+		.width = 4, .height = 4,
+		.format = luxel::Format::R8G8B8A8_UNorm,
+		.usage = luxel::TextureUsage::Sampled,
+		.initial_data = data
+	};
+
+	auto throws = [&](luxel::TextureDescriptor desc) {
+		try {
+			device->create_texture(desc);
+		}
+		catch (const std::exception&) {
+			return true;
+		}
+		return false;
+	};
+
+	using enum luxel::TextureUsage;
+	auto d = depth; d.initial_data = data;                  CHECK(throws(d));   // profundidad con datos
+	d = depth;      d.format = luxel::Format::R8G8B8A8_UNorm; CHECK(throws(d)); // profundidad con formato de color
+	d = depth;      d.width = 0;                            CHECK(throws(d));
+	d = depth;      d.mip_levels = 2;                       CHECK(throws(d));
+	d = depth;      d.usage = Sampled | DepthAttachment;    CHECK(throws(d));   // no se combinan (aun)
+	d = color;      d.format = luxel::Format::D32_Float;    CHECK(throws(d));   // muestreada con formato de profundidad
+	d = color;      d.usage = None;                         CHECK(throws(d));
+
+	CHECK(!throws(depth));
+	CHECK(!throws(color));
+	CHECK(device->ref_count() == 1);   // ni los fallos ni las validas retienen el device
+}
+
 int main()
 {
 	test_not_destroyed_immediately();
@@ -1325,6 +1419,9 @@ int main()
 	test_renderer2d_borders(window);
 	test_renderer2d_clip(window);
 	test_bitmap_font_packed(window);
+
+	test_depth_texture(window);
+	test_depth_texture_invalid_descriptors();
 
 	std::cout << (g_failures == 0 ? "\nTODO OK\n" : "\nHAY FALLOS\n");
 	return g_failures == 0 ? 0 : 1;
