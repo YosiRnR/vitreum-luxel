@@ -51,6 +51,8 @@ add_library(luxel STATIC
     "src/backends/vulkan/vulkan_texture.cpp"
     "src/backends/vulkan/vulkan_texture_usage.h"
     "src/backends/vulkan/vulkan_texture_usage.cpp"
+    "src/backends/vulkan/vulkan_depth.h"
+    "src/backends/vulkan/vulkan_depth.cpp"
     "src/texture_validation.h"
     "src/texture_validation.cpp"
     "src/free_list_allocator.h"

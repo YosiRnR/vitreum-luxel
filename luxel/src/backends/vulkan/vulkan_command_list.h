@@ -39,6 +39,7 @@ namespace luxel::vulkan
 		vk::Extent2D m_extent{};
 
 		vk::PipelineLayout m_pipeline_layout{};
+		Format m_pass_depth_format{ Format::Undefined };   // el de la pasada abierta
 	};
 
 } // namespace luxel::vulkan

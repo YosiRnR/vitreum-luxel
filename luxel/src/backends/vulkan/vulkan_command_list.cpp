@@ -7,6 +7,9 @@
 #include "vulkan_bindless_table.h"
 #include "vulkan_graphics_pipeline.h"
 #include "vulkan_buffer.h"
+#include "vulkan_texture.h"
+#include "vulkan_depth.h"
+#include <luxel/texture.h>
 #include "vulkan_common.h"
 #include <stdexcept>
 #include <cstdint>
@@ -63,6 +66,42 @@ namespace luxel::vulkan
 			.pColorAttachments    = &color_attachment
 		};
 
+		// Profundidad (opcional). Se comprueba todo ANTES de grabar nada.
+		vk::RenderingAttachmentInfo depth_attachment{};
+		m_pass_depth_format = Format::Undefined;
+		if (desc.depth != nullptr)
+		{
+			const auto& depth = static_cast<const VulkanTexture&>(*desc.depth);
+			if (!has_flag(depth.usage(), TextureUsage::DepthAttachment)) {
+				throw std::invalid_argument("RenderingDescriptor::depth debe ser una textura DepthAttachment");
+			}
+			if (depth.width() != m_extent.width || depth.height() != m_extent.height) {
+				throw std::invalid_argument(std::format(
+					"La textura de profundidad ({}x{}) no tiene el tamaño de la swapchain ({}x{}); hay que recrearla al redimensionar",
+					depth.width(), depth.height(), m_extent.width, m_extent.height));
+			}
+
+			const vk::ImageMemoryBarrier2 barrier = depth_attachment_barrier(depth.image(), depth.format());
+			m_command_buffer->pipelineBarrier2(vk::DependencyInfo{
+				.imageMemoryBarrierCount = 1,
+				.pImageMemoryBarriers    = &barrier
+			});
+
+			depth_attachment = vk::RenderingAttachmentInfo{
+				.imageView   = *depth.view(),
+				.imageLayout = depth_attachment_layout(depth.format()),
+				.loadOp      = vk::AttachmentLoadOp::eClear,
+				.storeOp     = vk::AttachmentStoreOp::eDontCare,   // nadie la lee después de la pasada
+				.clearValue  = vk::ClearDepthStencilValue{ desc.clear_depth, 0 }
+			};
+			rendering_info.pDepthAttachment = &depth_attachment;
+			if (has_stencil(depth.format())) {
+				// Con D24S8 la parte de stencil también es un adjunto (la misma vista).
+				rendering_info.pStencilAttachment = &depth_attachment;
+			}
+			m_pass_depth_format = depth.format();
+		}
+
 		m_command_buffer->setViewport(
 			0,
 			vk::Viewport{
@@ -96,6 +135,14 @@ namespace luxel::vulkan
 	void VulkanCommandList::bind_pipeline(GraphicsPipeline& pipeline)
 	{
 		VulkanGraphicsPipeline& vk_pipeline = static_cast<VulkanGraphicsPipeline&>(pipeline);
+
+		// Con dynamic rendering, el formato de profundidad del pipeline debe ser el
+		// de la pasada; si no, la validación da un error poco claro al dibujar.
+		if (vk_pipeline.depth_format() != m_pass_depth_format) {
+			throw std::logic_error(m_pass_depth_format == Format::Undefined
+				? "El pipeline tiene depth_format pero la pasada no tiene textura de profundidad"
+				: "La pasada tiene profundidad y el pipeline no tiene ese mismo depth_format");
+		}
 
 		m_command_buffer->bindPipeline(vk::PipelineBindPoint::eGraphics, vk_pipeline.pipeline());
 	}

@@ -1373,6 +1373,156 @@ static void test_depth_texture_invalid_descriptors()
 	CHECK(device->ref_count() == 1);   // ni los fallos ni las validas retienen el device
 }
 
+// 33. create_graphics_pipeline con profundidad y culling (R5b).
+static void test_depth_pipeline_descriptors()
+{
+	std::cout << "[33] pipeline con profundidad: descriptores\n";
+	auto device = make_device();
+
+	const luxel::GraphicsPipelineDescriptor valid{
+		.vs_byte_code = shader_vs_spv,
+		.ps_byte_code = shader_ps_spv,
+		.format = luxel::Format::B8G8R8A8_SRGB,
+		.cull_mode = luxel::CullMode::Back,
+		.depth_format = luxel::Format::D32_Float,
+		.depth_test = true,
+		.depth_write = true,
+		.depth_compare = luxel::CompareOp::Less
+	};
+
+	auto throws = [&](luxel::GraphicsPipelineDescriptor desc) {
+		try {
+			device->create_graphics_pipeline(desc);
+		}
+		catch (const std::exception&) {
+			return true;
+		}
+		return false;
+	};
+
+	auto d = valid; d.depth_format = luxel::Format::Undefined;      CHECK(throws(d));   // test sin formato
+	d = valid;      d.depth_format = luxel::Format::B8G8R8A8_SRGB;  CHECK(throws(d));   // color como profundidad
+	d = valid;      d.depth_test = false;                           CHECK(throws(d));   // escribir sin test
+	d = valid;      d.depth_write = false;                          CHECK(!throws(d));  // test sin escribir (p. ej. transparentes)
+	d = valid;      d.depth_test = false; d.depth_write = false;    CHECK(!throws(d));  // formato sin usarlo
+	d = valid;      d.depth_format = luxel::Format::Undefined;
+	                d.depth_test = false; d.depth_write = false;    CHECK(!throws(d));  // como hasta ahora
+	for (auto op : { luxel::CompareOp::Never, luxel::CompareOp::Less, luxel::CompareOp::Equal,
+	                 luxel::CompareOp::LessEqual, luxel::CompareOp::Greater, luxel::CompareOp::NotEqual,
+	                 luxel::CompareOp::GreaterEqual, luxel::CompareOp::Always })
+	{
+		d = valid; d.depth_compare = op;                            CHECK(!throws(d));
+	}
+	for (auto cull : { luxel::CullMode::None, luxel::CullMode::Back, luxel::CullMode::Front })
+	{
+		d = valid; d.cull_mode = cull;                              CHECK(!throws(d));
+	}
+
+	CHECK(!throws(valid));
+	CHECK(device->ref_count() == 1);
+}
+
+// 34. Pasadas con profundidad (R5b): la misma textura en varios frames
+//     seguidos (dos frames en vuelo => la barrera debe esperar al anterior;
+//     ejecutar con VK_KHRONOS_VALIDATION_VALIDATE_SYNC=true y
+//     VK_KHRONOS_VALIDATION_SYNCVAL_SUBMIT_TIME_VALIDATION=true para comprobarlo:
+//     sin la segunda, los peligros ENTRE envíos no se miran),
+//     tamaño incorrecto, uso incorrecto y pipelines que no casan con la pasada.
+static void test_depth_pass(vitreum::Window& window)
+{
+	std::cout << "[34] pasadas con profundidad\n";
+	FrameRig rig(window);
+	const auto extent = rig.swapchain->extent();
+
+	auto make_depth = [&](uint32_t w, uint32_t h) {
+		return rig.device->create_texture({
+			.width = w, .height = h,
+			.format = luxel::Format::D32_Float,
+			.usage = luxel::TextureUsage::DepthAttachment
+		});
+	};
+	auto depth = make_depth(extent.width, extent.height);
+
+	auto pipeline_3d = rig.device->create_graphics_pipeline({
+		.vs_byte_code = shader_vs_spv,
+		.ps_byte_code = shader_ps_spv,
+		.format = rig.swapchain->color_format(),
+		.cull_mode = luxel::CullMode::Back,
+		.depth_format = luxel::Format::D32_Float,
+		.depth_test = true,
+		.depth_write = true
+	});
+	auto pipeline_2d = rig.device->create_graphics_pipeline({
+		.vs_byte_code = shader_vs_spv,
+		.ps_byte_code = shader_ps_spv,
+		.format = rig.swapchain->color_format()
+	});
+
+	// Varios frames con la misma textura de profundidad.
+	int frames = 0;
+	for (int i = 0; i < 5; ++i)
+	{
+		auto* frame = rig.begin();
+		if (frame == nullptr) { continue; }
+		frame->commands().begin_rendering({ .clear = { 0.0f, 0.0f, 0.0f, 1.0f }, .depth = depth.get() });
+		frame->commands().bind_pipeline(*pipeline_3d);
+		frame->commands().end_rendering();
+		rig.end(*frame);
+		++frames;
+	}
+	CHECK(frames == 5);
+
+	// Errores que se detectan en la CPU, sin grabar nada a medias.
+	auto* frame = rig.begin();
+	CHECK(frame != nullptr);
+	if (frame != nullptr)
+	{
+		auto& cmd = frame->commands();
+
+		auto half_width = make_depth(extent.width / 2, extent.height);
+		bool threw = false;
+		try { cmd.begin_rendering({ .clear = {}, .depth = half_width.get() }); }
+		catch (const std::invalid_argument&) { threw = true; }
+		CHECK(threw);   // tamaño distinto de la swapchain
+
+		const auto data = make_texture_data(extent.width, extent.height);
+		auto color = rig.device->create_texture({
+			.width = extent.width, .height = extent.height,
+			.format = luxel::Format::R8G8B8A8_UNorm,
+			.initial_data = data
+		});
+		threw = false;
+		try { cmd.begin_rendering({ .clear = {}, .depth = color.get() }); }
+		catch (const std::invalid_argument&) { threw = true; }
+		CHECK(threw);   // no es DepthAttachment
+
+		// Pasada con profundidad y pipeline sin ella (como los de Renderer2D).
+		cmd.begin_rendering({ .clear = {}, .depth = depth.get() });
+		threw = false;
+		try { cmd.bind_pipeline(*pipeline_2d); }
+		catch (const std::logic_error&) { threw = true; }
+		CHECK(threw);
+		cmd.end_rendering();
+
+		// Pasada sin profundidad y pipeline con ella.
+		cmd.begin_rendering({ .clear = {} });
+		threw = false;
+		try { cmd.bind_pipeline(*pipeline_3d); }
+		catch (const std::logic_error&) { threw = true; }
+		CHECK(threw);
+		cmd.bind_pipeline(*pipeline_2d);   // este sí casa
+		cmd.end_rendering();
+
+		rig.end(*frame);
+	}
+
+	// Al redimensionar, la aplicación crea otra y suelta la vieja (diferida).
+	depth = make_depth(extent.width, extent.height);
+	CHECK(rig.run_frame());
+	CHECK(rig.run_frame());
+	CHECK(rig.run_frame());
+}
+
 int main()
 {
 	test_not_destroyed_immediately();
@@ -1422,6 +1572,8 @@ int main()
 
 	test_depth_texture(window);
 	test_depth_texture_invalid_descriptors();
+	test_depth_pipeline_descriptors();
+	test_depth_pass(window);
 
 	std::cout << (g_failures == 0 ? "\nTODO OK\n" : "\nHAY FALLOS\n");
 	return g_failures == 0 ? 0 : 1;

@@ -25,6 +25,9 @@ namespace luxel::vulkan
 
 		uint32_t bindless_index() const override { return m_slot_index; }
 
+		vk::Image image() const { return *m_image; }
+		const vk::raii::ImageView& view() const { return m_view; }
+
 	private:
 		VulkanTexture(const Ref<VulkanDevice>& vk_device, const TextureDescriptor& texture_desc);
 

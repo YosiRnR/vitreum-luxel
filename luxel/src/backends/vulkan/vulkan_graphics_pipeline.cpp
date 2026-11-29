@@ -1,5 +1,6 @@
 #include "vulkan_graphics_pipeline.h"
 #include "vulkan_format.h"
+#include "vulkan_depth.h"
 #include <luxel/device.h>
 #include <utility>
 #include <cstdint>
@@ -78,10 +79,24 @@ namespace luxel::vulkan
 			return result;
 		}
 
+		vk::CullModeFlags to_vk_cull_mode(CullMode cull_mode)
+		{
+			switch (cull_mode)
+			{
+			case CullMode::None:  return vk::CullModeFlagBits::eNone;
+			case CullMode::Back:  return vk::CullModeFlagBits::eBack;
+			case CullMode::Front: return vk::CullModeFlagBits::eFront;
+			}
+
+			assert(false && "Valor de CullMode no válido");
+			return vk::CullModeFlagBits::eNone;
+		}
+
 	} // namespace
 
 	VulkanGraphicsPipeline::VulkanGraphicsPipeline(const Ref<VulkanDevice>& vk_device, const GraphicsPipelineDescriptor& desc)
 		: m_ref_device(vk_device)
+		, m_depth_format(desc.depth_format)
 	{
 		// Shader Modules
 		auto vs_module = build_shader_module(vk_device, desc.vs_byte_code);
@@ -132,8 +147,13 @@ namespace luxel::vulkan
 			.depthClampEnable        = vk::False,
 			.rasterizerDiscardEnable = vk::False,
 			.polygonMode             = vk::PolygonMode::eFill,
-			.cullMode                = vk::CullModeFlagBits::eNone,
-			.frontFace               = vk::FrontFace::eClockwise,
+			.cullMode                = to_vk_cull_mode(desc.cull_mode),
+			// Contrato de luxel: cara frontal = antihoraria vista en pantalla
+			// (NDC con +Y arriba). Vulkan calcula el sentido en coordenadas del
+			// framebuffer, DESPUÉS del viewport invertido, que ya pone la imagen
+			// derecha en pantalla; así que "antihorario en pantalla" es
+			// eCounterClockwise. Se comprueba con un cubo en R5d.
+			.frontFace               = vk::FrontFace::eCounterClockwise,
 			.depthBiasEnable         = vk::False,
 			.lineWidth               = 1.0f
 		};
@@ -153,10 +173,16 @@ namespace luxel::vulkan
 		};
 
 		// Pipeline Rendering
+		// Profundidad (con depth_format Undefined, el estado queda apagado)
+		const vk::PipelineDepthStencilStateCreateInfo depth_stencil = to_vk_depth_stencil_state(desc);
+
 		const vk::Format color_format = to_vk_format(desc.format);
+		const vk::Format depth_format = to_vk_format(desc.depth_format);   // Undefined -> eUndefined
 		vk::PipelineRenderingCreateInfo rendering_info{
 			.colorAttachmentCount    = 1,
-			.pColorAttachmentFormats = &color_format
+			.pColorAttachmentFormats = &color_format,
+			.depthAttachmentFormat   = depth_format,
+			.stencilAttachmentFormat = has_stencil(desc.depth_format) ? depth_format : vk::Format::eUndefined
 		};
 
 		// Graphics Pipeline
@@ -169,6 +195,7 @@ namespace luxel::vulkan
 			.pViewportState      = &viewport_state,
 			.pRasterizationState = &rasterization,
 			.pMultisampleState   = &multisampling,
+			.pDepthStencilState  = &depth_stencil,
 			.pColorBlendState    = &color_blend,
 			.pDynamicState       = &dynamic_state,
 			.layout              = *m_ref_device->bindless_table().pipeline_layout()

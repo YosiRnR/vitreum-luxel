@@ -119,6 +119,23 @@ namespace luxel::vulkan
 		if (pipeline_desc.vs_byte_code.empty() || pipeline_desc.ps_byte_code.empty()) {
 			throw std::runtime_error("Es necesario tener un Vertex Shader y un Pixel/Fragment Shader para poder crear el pipeline");
 		}
+		if (pipeline_desc.depth_format != Format::Undefined)
+		{
+			if (!is_depth_format(pipeline_desc.depth_format)) {
+				throw std::runtime_error("depth_format debe ser un formato de profundidad (o Undefined)");
+			}
+			const vk::FormatProperties props = m_physical_device.getFormatProperties(to_vk_format(pipeline_desc.depth_format));
+			if (!(props.optimalTilingFeatures & vk::FormatFeatureFlagBits::eDepthStencilAttachment)) {
+				throw std::runtime_error("La GPU no soporta ese formato de profundidad");
+			}
+		}
+		else if (pipeline_desc.depth_test || pipeline_desc.depth_write) {
+			throw std::runtime_error("depth_test y depth_write necesitan un depth_format");
+		}
+		if (pipeline_desc.depth_write && !pipeline_desc.depth_test) {
+			// En Vulkan, con el test apagado tampoco se escribe: seguramente es un error.
+			throw std::runtime_error("depth_write sin depth_test no escribe nada en Vulkan");
+		}
 		return VulkanGraphicsPipeline::create(Ref<VulkanDevice>(this), pipeline_desc);
 	}
 

@@ -15,6 +15,16 @@ namespace luxel
 		Format format{ Format::Undefined };
 		PrimitiveTopology topology{ PrimitiveTopology::TriangleList };
 		BlendMode blend_mode{ BlendMode::Opaque };
+		CullMode cull_mode{ CullMode::None };
+
+		// Profundidad. depth_format debe coincidir con la textura de profundidad
+		// de la pasada donde se use el pipeline (Undefined = pasada sin
+		// profundidad, como las de Renderer2D). depth_test/depth_write exigen un
+		// formato de profundidad.
+		Format depth_format{ Format::Undefined };
+		bool depth_test{ false };
+		bool depth_write{ false };
+		CompareOp depth_compare{ CompareOp::Less };
 
 		// No sé si compensa string_view o directamente string por valor...con string_view necesito hacer copia local a string para garantizar que la cadena sea null-terminated que es lo que espera luego el pName de Vulkan
 		std::string_view vs_entry_name{ "vs_main" };

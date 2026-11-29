@@ -94,6 +94,30 @@ namespace luxel
 		Additive
 	};
 
+	// Comparación del test de profundidad: el fragmento pasa si
+	// "su profundidad <op> la guardada". Con Z en [0, 1] (0 = cerca) y la
+	// profundidad limpiada a 1, lo normal es Less.
+	enum class CompareOp : uint8_t
+	{
+		Never,
+		Less,
+		Equal,
+		LessEqual,
+		Greater,
+		NotEqual,
+		GreaterEqual,
+		Always
+	};
+
+	// Qué caras se descartan. La cara frontal es la que se ve con sus
+	// vértices en sentido ANTIHORARIO (contrato de luxel, con +Y arriba en NDC).
+	enum class CullMode : uint8_t
+	{
+		None,
+		Back,
+		Front
+	};
+
 	enum class IndexType : uint8_t
 	{
 		Uint16,

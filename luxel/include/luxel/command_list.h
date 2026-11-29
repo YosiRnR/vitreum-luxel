@@ -15,13 +15,21 @@ namespace luxel
 		float a;
 	};
 
+	class GraphicsPipeline;
+	class Buffer;
+	class Texture;
+
 	struct RenderingDescriptor
 	{
 		ClearColor clear;
-	};
 
-	class GraphicsPipeline;
-	class Buffer;
+		// Opcional. Textura con TextureUsage::DepthAttachment del MISMO tamaño
+		// que la swapchain; se limpia a clear_depth al empezar la pasada y su
+		// contenido no se conserva al acabar. Si el tamaño de la ventana cambia,
+		// la aplicación la vuelve a crear.
+		Texture* depth{ nullptr };
+		float clear_depth{ 1.0f };
+	};
 
 	class CommandList
 	{
