@@ -2,7 +2,8 @@
 //   - stable_order_by_layer: orden por capa, estable, y sin trabajo si ya
 //     venían en orden.
 //   - draw_count / draw_range: troceo de un lote grande en draws.
-//   - ui_space.h: proyección en píxeles y sitio de cada letra (hito R4a).
+//   - ui_space.h: proyección en píxeles (hito R4a).
+//   - glyph_layout.h: sitio de cada letra sobre la línea de base (hito T5b).
 //   - style_table.h: tabla de estilos (hito R4b).
 //   - clip_rect.h: recortes (hito R4d).
 //
@@ -11,6 +12,7 @@
 
 #include "batch_order.h"
 #include "clip_rect.h"
+#include "glyph_layout.h"
 #include "style_table.h"
 #include "ui_space.h"
 #include "utf8.h"
@@ -207,19 +209,58 @@ static void test_ui_projection()
 	CHECK(ndc(1.0f, 1.0f).nearlyEquals({ -1.0f + 2.0f / 1280.0f, 1.0f - 2.0f / 720.0f }));
 }
 
-// 9. Sitio de cada letra (R4a): misma fuente (celda de 20x30 con 2 de margen) y
-//    lápiz en (100, 100), en los dos espacios. En X igual; en Y, la celda empieza
-//    2 por ENCIMA del lápiz y su centro está 13 por DEBAJO de él.
-static void test_glyph_center()
+// 9. Sitio de cada letra respecto a la línea de base (T5b, antes glyph_center de
+//    R4a). Tu parte: place_glyph. Lápiz en (100, 100) en todos.
+static void test_place_glyph()
 {
-	std::cout << "[9] UI: centro de una letra con +Y arriba y +Y abajo\n";
-	using luxel::detail::glyph_center;
+	std::cout << "[9] place_glyph: cada letra sobre la linea de base\n";
+	using luxel::detail::place_glyph;
+	using luxel::detail::k_y_up;
+	using luxel::detail::k_y_down;
+	const luxel::math::Vector2f pen{ 100.0f, 100.0f };
 
-	const auto up = glyph_center({ 100.0f, 100.0f }, 2.0f, 20.0f, 30.0f, luxel::detail::k_y_up);
-	CHECK(up.nearlyEquals({ 108.0f, 87.0f }));      // abajo = restar
+	// a) La rejilla de siempre (baseline 0, bearing = -padding): celda de 20x30 con 2
+	//    de margen. En X igual en los dos espacios; en Y, la celda empieza 2 por
+	//    ENCIMA del lápiz y su centro está 13 por DEBAJO de él.
+	{
+		const auto up = place_glyph(pen, 0.0f, { -2.0f, -2.0f }, { 20.0f, 30.0f }, 1.0f, k_y_up);
+		CHECK(up.center.nearlyEquals({ 108.0f, 87.0f }));      // abajo = restar
+		CHECK(up.size.nearlyEquals({ 20.0f, 30.0f }));
+		const auto down = place_glyph(pen, 0.0f, { -2.0f, -2.0f }, { 20.0f, 30.0f }, 1.0f, k_y_down);
+		CHECK(down.center.nearlyEquals({ 108.0f, 113.0f }));   // abajo = sumar
+	}
 
-	const auto down = glyph_center({ 100.0f, 100.0f }, 2.0f, 20.0f, 30.0f, luxel::detail::k_y_down);
-	CHECK(down.nearlyEquals({ 108.0f, 113.0f }));   // abajo = sumar
+	// b) El dibujo de glyph_layout.cpp: una 'g' con línea de base a 40, que empieza 30
+	//    por encima de ella y mide 20x38 (la cola baja 8 por debajo).
+	const luxel::math::Vector2f g_bearing{ 2.0f, -30.0f };
+	const luxel::math::Vector2f g_size{ 20.0f, 38.0f };
+	{
+		const auto ui = place_glyph(pen, 40.0f, g_bearing, g_size, 1.0f, k_y_down);
+		CHECK(ui.center.nearlyEquals({ 112.0f, 129.0f }));
+		CHECK((ui.center.y + ui.size.y * 0.5f) == 148.0f);    // abajo: 8 bajo la línea de base (140)
+
+		// En el mundo, "bajar" es restar: esquina en 100 - 10 = 90, centro 19 más abajo.
+		const auto world = place_glyph(pen, 40.0f, g_bearing, g_size, 1.0f, k_y_up);
+		CHECK(world.center.nearlyEquals({ 112.0f, 71.0f }));
+	}
+
+	// c) Con escala: TODO lo que es de la fuente se escala (baseline, bearing, size);
+	//    el lápiz no. Esquina en (100 + 1, 100 + (40 - 30) * 0,5) = (101, 105).
+	{
+		const auto half = place_glyph(pen, 40.0f, g_bearing, g_size, 0.5f, k_y_down);
+		CHECK(half.size.nearlyEquals({ 10.0f, 19.0f }));
+		CHECK(half.center.nearlyEquals({ 106.0f, 114.5f }));
+	}
+
+	// d) Letras distintas comparten la línea de base: una 'o' (20 de alto, sin cola) y
+	//    la 'g' acaban/cruzan en el mismo sitio aunque empiecen a distinta altura.
+	{
+		const auto o = place_glyph({ 130.0f, 100.0f }, 40.0f, { 1.0f, -20.0f }, { 18.0f, 20.0f }, 1.0f, k_y_down);
+		CHECK((o.center.y + o.size.y * 0.5f) == 140.0f);      // la base de la 'o', en la línea de base
+		CHECK((o.center.y - o.size.y * 0.5f) == 120.0f);      // y su parte de arriba, 20 encima
+		const auto o_world = place_glyph({ 130.0f, 100.0f }, 40.0f, { 1.0f, -20.0f }, { 18.0f, 20.0f }, 1.0f, k_y_up);
+		CHECK((o_world.center.y - o_world.size.y * 0.5f) == 60.0f);   // en el mundo, la base está en 100 - 40
+	}
 }
 
 // 10. Tabla de estilos (R4b): el 0 es "sin estilo" y los números empiezan en 1;
@@ -332,7 +373,7 @@ int main()
 	test_draw_split();
 	test_utf8();
 	test_ui_projection();
-	test_glyph_center();
+	test_place_glyph();
 	test_add_style();
 	test_compact_styles();
 	test_clip_rects();

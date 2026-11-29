@@ -37,12 +37,7 @@ namespace luxel::detail
 		return { top_left.x + size.x * 0.5f, top_left.y - y_sign * size.y * 0.5f };   // bajar medio alto
 	}
 
-	// Centro de la celda de una letra. pen es la esquina de arriba a la
-	// izquierda del hueco de la letra; la celda empieza "pad" más a la izquierda
-	// y "pad" más ARRIBA (ver el dibujo de bitmap_font.h).
-	inline math::Vector2f glyph_center(math::Vector2f pen, float pad, float cell_w, float cell_h, float y_sign)
-	{
-		return rect_center({ pen.x - pad, pen.y + y_sign * pad }, { cell_w, cell_h }, y_sign);
-	}
+	// (El sitio de cada letra, que antes era glyph_center, está en glyph_layout.h
+	// desde T5b: ahora cuenta con la línea de base.)
 
 } // namespace luxel::detail

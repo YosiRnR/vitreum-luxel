@@ -1,6 +1,7 @@
 #include <luxel/renderer2d.h>
 #include "batch_order.h"
 #include "clip_rect.h"
+#include "glyph_layout.h"
 #include "style_table.h"
 #include "ui_space.h"
 #include "utf8.h"
@@ -321,12 +322,10 @@ namespace luxel
 	{
 		// Escala: píxeles de la fuente -> unidades del lote. size es el alto de
 		// una línea, así que una línea de la fuente (line_height px) mide "size".
-		const float scale  = size / font.line_height();
-		const float cell_w = font.cell_width() * scale;
-		const float cell_h = font.cell_height() * scale;
-		const float pad    = font.padding() * scale;
+		const float scale = size / font.line_height();
 
-		// El "lápiz": dónde empieza la letra siguiente (arriba a la izquierda).
+		// El "lápiz": dónde empieza la letra siguiente, en la parte de ARRIBA de la
+		// línea (place_glyph baja de ahí a la línea de base).
 		math::Vector2f pen = top_left;
 
 		for (std::size_t i = 0; i < text.size();)
@@ -341,13 +340,14 @@ namespace luxel
 
 			const BitmapFont::Glyph& glyph = font.glyph(cp);
 
-			// El espacio no se dibuja (sería una celda transparente): solo avanza.
-			if (cp != U' ')
+			// Las letras sin dibujo (el espacio) solo avanzan.
+			if (glyph.size.x > 0.0f && glyph.size.y > 0.0f)
 			{
-				// La celda entera es el quad (su centro, en glyph_center).
+				const detail::GlyphQuad quad =
+					detail::place_glyph(pen, font.baseline(), glyph.bearing, glyph.size, scale, m_y_sign);
 				draw_quad({
-					.position = detail::glyph_center(pen, pad, cell_w, cell_h, m_y_sign),
-					.size     = { cell_w, cell_h },
+					.position = quad.center,
+					.size     = quad.size,
 					.color    = color,
 					.texture  = &font.texture(),
 					.uv_min   = glyph.uv_min,

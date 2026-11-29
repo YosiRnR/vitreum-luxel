@@ -1202,6 +1202,83 @@ static void test_renderer2d_clip(vitreum::Window& window)
 	}
 }
 
+// 30. BitmapFont por glifo (T5b): atlas de 16x8 con tres letras ('?', 'A' y 'g', mas
+//     el espacio sin dibujo). Se busca bien, los datos llegan al Glyph (UV, bearing,
+//     size), los descriptores rotos lanzan, la rejilla de siempre sigue igual
+//     (baseline 0, el espacio sin dibujo) y draw_text salta lo que no se dibuja.
+static void test_bitmap_font_packed(vitreum::Window& window)
+{
+	std::cout << "[30] BitmapFont por glifo\n";
+	FrameRig rig(window);
+
+	const std::vector<std::byte> pixels(16 * 8 * 4, std::byte{ 0xFF });
+	const std::vector<luxel::BitmapFontGlyph> glyphs{
+		{ .codepoint = U' ', .advance = 3.0f },
+		{ .codepoint = U'?', .x = 1, .y = 1, .width = 4, .height = 6, .left = 0.0f, .top = -6.0f, .advance = 5.0f },
+		{ .codepoint = U'A', .x = 6, .y = 1, .width = 4, .height = 6, .left = 0.5f, .top = -6.0f, .advance = 5.5f },
+		{ .codepoint = U'g', .x = 11, .y = 0, .width = 5, .height = 8, .left = -1.0f, .top = -5.0f, .advance = 4.0f },
+	};
+	const luxel::BitmapFontPackedDescriptor valid{
+		.atlas_width = 16, .atlas_height = 8, .atlas_pixels = pixels,
+		.glyphs = glyphs, .ascent = 7.0f, .line_height = 9.0f
+	};
+
+	const luxel::BitmapFont font(*rig.device, valid);
+	CHECK(font.baseline() == 7.0f && font.line_height() == 9.0f);
+	CHECK(font.has_glyph(U'A') && font.has_glyph(U' ') && !font.has_glyph(U'B'));
+	const auto& a = font.glyph(U'A');
+	CHECK(a.uv_min.nearlyEquals({ 6.0f / 16.0f, 1.0f / 8.0f }) && a.uv_max.nearlyEquals({ 10.0f / 16.0f, 7.0f / 8.0f }));
+	CHECK(a.bearing.nearlyEquals({ 0.5f, -6.0f }) && a.size.nearlyEquals({ 4.0f, 6.0f }) && a.advance == 5.5f);
+	CHECK(font.glyph(U' ').size.nearlyEquals({ 0.0f, 0.0f }));
+	CHECK(&font.glyph(U'B') == &font.glyph(U'?'));            // lo que falta = fallback
+	CHECK(font.measure(u8"Ag A") == 5.5f + 4.0f + 3.0f + 5.5f);
+
+	auto throws = [&](luxel::BitmapFontPackedDescriptor desc) {
+		try { luxel::BitmapFont f(*rig.device, desc); }
+		catch (const std::invalid_argument&) { return true; }
+		return false;
+	};
+	auto d = valid; d.atlas_pixels = std::span(pixels).first(10);   CHECK(throws(d));   // no es RGBA8 de 16x8
+	d = valid;      d.glyphs = {};                                   CHECK(throws(d));   // sin glifos
+	d = valid;      d.line_height = 0.0f;                            CHECK(throws(d));
+	d = valid;      d.fallback = U'#';                               CHECK(throws(d));   // no lo tiene
+	{
+		auto unordered = glyphs; std::swap(unordered[1], unordered[2]);
+		d = valid; d.glyphs = unordered;                             CHECK(throws(d));
+		auto repeated = glyphs; repeated[2].codepoint = U'?';
+		d = valid; d.glyphs = repeated;                              CHECK(throws(d));
+		auto outside = glyphs; outside[3].x = 12;                    // 12 + 5 > 16
+		d = valid; d.glyphs = outside;                               CHECK(throws(d));
+	}
+
+	// La rejilla: 2 celdas de 8x8 desde el espacio.
+	const std::vector<float> advances{ 3.0f, 6.0f };
+	const luxel::BitmapFont grid(*rig.device, luxel::BitmapFontDescriptor{
+		.atlas_width = 16, .atlas_height = 8, .atlas_pixels = pixels,
+		.cell_width = 8, .cell_height = 8, .columns = 2, .padding = 1,
+		.first_codepoint = U' ', .advances = advances, .line_height = 8.0f, .fallback = U'!'
+	});
+	CHECK(grid.baseline() == 0.0f);
+	CHECK(grid.glyph(U' ').size.nearlyEquals({ 0.0f, 0.0f }));
+	CHECK(grid.glyph(U'!').size.nearlyEquals({ 8.0f, 8.0f }) && grid.glyph(U'!').bearing.nearlyEquals({ -1.0f, -1.0f }));
+	CHECK(&grid.glyph(U'z') == &grid.glyph(U'!'));
+
+	luxel::Renderer2D r2d(*rig.device, rig.swapchain->color_format());
+	for (int i = 0; i < 3; ++i)
+	{
+		auto* frame = rig.begin();
+		if (frame == nullptr) { continue; }
+		frame->commands().begin_rendering({ .clear = { 0.0f, 0.0f, 0.0f, 1.0f } });
+		r2d.begin_ui(*frame, 640.0f, 480.0f);
+		r2d.draw_text(font, u8"Ag A\ng", { 10.0f, 10.0f }, 18.0f);   // 4 con dibujo, 1 espacio, 1 salto
+		r2d.draw_text(grid, u8"! !", { 10.0f, 60.0f }, 16.0f);
+		r2d.end();
+		CHECK(r2d.last_batch_quad_count() == 4 + 2);
+		frame->commands().end_rendering();
+		rig.end(*frame);
+	}
+}
+
 int main()
 {
 	test_not_destroyed_immediately();
@@ -1247,6 +1324,7 @@ int main()
 	test_renderer2d_rounded_rects(window);
 	test_renderer2d_borders(window);
 	test_renderer2d_clip(window);
+	test_bitmap_font_packed(window);
 
 	std::cout << (g_failures == 0 ? "\nTODO OK\n" : "\nHAY FALLOS\n");
 	return g_failures == 0 ? 0 : 1;

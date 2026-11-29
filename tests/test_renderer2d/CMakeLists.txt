@@ -9,6 +9,9 @@ project(test_renderer2d LANGUAGES CXX)
 # nada: basta con poder ver esas carpetas.
 add_executable(test_renderer2d
     src/test_renderer2d.cpp
+    # place_glyph (T5b) está en un .cpp: se compila aquí también, en vez de
+    # enlazar con luxel_2d (que arrastraría la GPU).
+    "$<TARGET_PROPERTY:luxel_2d,SOURCE_DIR>/src/glyph_layout.cpp"
 )
 
 # $<TARGET_PROPERTY:luxel_2d,SOURCE_DIR> es una "expresión generadora": CMake
