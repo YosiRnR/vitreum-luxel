@@ -315,6 +315,54 @@ static void test_camera3d_roll()
 	CHECK(ndc.y < 0.0f);
 }
 
+// 14. R5e: Transposed() y la matriz de normales.
+//     Con una escala no uniforme, transformar la normal con la propia matriz
+//     del modelo la deja torcida (ya no es perpendicular a la superficie); con
+//     la inversa traspuesta sigue siendo perpendicular.
+static void test_transposed_and_normal_matrix()
+{
+	std::cout << "[14] Transposed() y matriz de normales (inversa traspuesta)\n";
+
+	// Elementos distintos para ver que cada uno acaba en su sitio:
+	// (fila i, columna j) vale 10 * i + j, guardado column-major.
+	Matrix4x4 a;
+	for (int col = 0; col < 4; ++col) {
+		for (int row = 0; row < 4; ++row) {
+			a.m[col * 4 + row] = static_cast<float>(10 * row + col);
+		}
+	}
+	const Matrix4x4 t = a.Transposed();
+	bool all_swapped = true;
+	for (int col = 0; col < 4; ++col) {
+		for (int row = 0; row < 4; ++row) {
+			all_swapped = all_swapped && t.m[col * 4 + row] == static_cast<float>(10 * col + row);
+		}
+	}
+	CHECK(all_swapped);
+	CHECK(a.Transposed().Transposed().m == a.m);
+
+	// Plano inclinado 45 grados: tangente (1, 1, 0) y normal (1, -1, 0).
+	// El modelo lo estira x3 en X y luego lo gira.
+	const Matrix4x4 model = Matrix4x4::rotateY(0.7f) * Matrix4x4::scale({ 3.0f, 1.0f, 1.0f });
+	const Vector4f tangent = model * Vector4f{ 1.0f, 1.0f, 0.0f, 0.0f };   // w = 0: dirección
+	const Vector4f normal  = Vector4f{ 1.0f, -1.0f, 0.0f, 0.0f };
+
+	const Vector4f wrong = model * normal;
+	const Vector4f right = model.Inverted().Transposed() * normal;
+	auto dot3 = [](const Vector4f& u, const Vector4f& v) { return u.x * v.x + u.y * v.y + u.z * v.z; };
+	CHECK(!near(dot3(wrong, tangent), 0.0f));   // con el modelo: torcida
+	CHECK(near(dot3(right, tangent), 0.0f));    // con la inversa traspuesta: perpendicular
+
+	// Si el modelo solo gira, la inversa traspuesta es el propio modelo.
+	const Matrix4x4 rotation = Matrix4x4::rotateY(0.7f) * Matrix4x4::rotateX(-0.3f);
+	const Matrix4x4 normal_matrix = rotation.Inverted().Transposed();
+	bool same = true;
+	for (int i = 0; i < 16; ++i) {
+		same = same && near(normal_matrix.m[i], rotation.m[i]);
+	}
+	CHECK(same);
+}
+
 int main()
 {
 	test_world_corners_to_screen();
@@ -330,6 +378,7 @@ int main()
 	test_fly_controller_moves_where_it_looks();
 	test_fly_controller_rotate();
 	test_camera3d_roll();
+	test_transposed_and_normal_matrix();
 
 	std::cout << (g_failures == 0 ? "\nTODO OK\n" : "\nHAY FALLOS\n");
 	return g_failures == 0 ? 0 : 1;

@@ -42,6 +42,20 @@ namespace luxel::math
             return inv;
         }
 
+        // Matriz traspuesta: filas por columnas (el elemento de la fila i,
+        // columna j pasa a la fila j, columna i).
+        // Almacenamiento column-major: m[columna * 4 + fila].
+        [[nodiscard]] constexpr Matrix4x4 Transposed() const noexcept
+        {
+            Matrix4x4 result{};
+            for (int col = 0; col < 4; ++col) {
+                for (int row = 0; row < 4; ++row) {
+                    result.m[static_cast<size_t>(col) * 4 + row] = m[static_cast<size_t>(row) * 4 + col];
+                }
+            }
+            return result;
+        }
+
         bool Invert()
         {
             // Accedemos a los 16 floats de la matriz actual

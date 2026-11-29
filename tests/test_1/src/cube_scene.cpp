@@ -10,13 +10,28 @@
 
 namespace
 {
-	// Debe coincidir con PushConstants de cube_vs.hlsl.
+	// Datos del cubo para este frame (R5e). Ya no caben en los 128 bytes de push
+	// constants (dos matrices = 128), así que van en la memoria temporal del
+	// frame (Frame::allocate) y las push constants solo dicen dónde están.
+	// Debe coincidir con las lecturas de cube_vs.hlsl y cube_ps.hlsl (offsets).
+	struct CubeFrameData
+	{
+		std::array<float, 16> mvp;            //   0: proyección * vista * modelo (column-major)
+		std::array<float, 16> normal_matrix;  //  64: lleva las normales al mundo (la 3x3 de arriba a la izquierda)
+		std::array<float, 4>  light_dir;      // 128: HACIA la luz, en el mundo, normalizada (w sin usar)
+		std::array<float, 4>  light_color;    // 144: rgb lineal (a sin usar)
+		std::array<float, 4>  ambient;        // 160: rgb lineal (a sin usar)
+	};
+	static_assert(sizeof(CubeFrameData) == 176);
+
+	// Debe coincidir con PushConstants de cube_vs.hlsl y cube_ps.hlsl.
 	struct CubePushConstants
 	{
-		std::array<float, 16> mvp;   // column-major, como Matrix4x4::m
-		uint32_t vertices_slot;
+		uint32_t frame_data_slot;     // hueco bindless del buffer de CubeFrameData
+		uint32_t frame_data_offset;   // byte donde empieza dentro de ese buffer
+		uint32_t vertices_slot;       // hueco bindless del buffer de CubeVertex
 	};
-	static_assert(sizeof(CubePushConstants) == 68);
+	static_assert(sizeof(CubePushConstants) == 12);
 
 	constexpr luxel::Format k_depth_format = luxel::Format::D32_Float;   // D24S8 no existe en AMD
 
@@ -84,8 +99,14 @@ void CubeScene::update(float dt, const KeyboardState& keys)
 	if (keys.was_pressed(KeyCode::C)) { m_cull_index = (m_cull_index + 1) % static_cast<uint32_t>(m_pipelines.size()); }
 	if (keys.was_pressed(KeyCode::P)) { m_paused = !m_paused; }
 
+	if (keys.was_pressed(KeyCode::N)) { m_stretched = !m_stretched; }
+	if (keys.was_pressed(KeyCode::L)) { m_light_spins = !m_light_spins; }
+
 	if (!m_paused) {
 		m_spin += 0.6f * dt;
+	}
+	if (m_light_spins) {
+		m_light_angle += 1.0f * dt;
 	}
 }
 
@@ -119,10 +140,35 @@ void CubeScene::render(luxel::Frame& frame, luxel::Size2D extent, luxel::Rendere
 	// --- Pasada 1: el cubo, con profundidad ---
 	commands.begin_rendering({ .clear = { 0.08f, 0.09f, 0.12f, 1.0f }, .depth = m_depth.get() });
 
-	const Matrix4x4 model = Matrix4x4::rotateY(m_spin) * Matrix4x4::rotateX(m_spin * 0.6f);
-	const CubePushConstants push_constants{
+	// Modelo: girar y, con N, estirar antes en X (la escala va a la derecha:
+	// se aplica primero, en el espacio del propio cubo).
+	Matrix4x4 model = Matrix4x4::rotateY(m_spin) * Matrix4x4::rotateX(m_spin * 0.6f);
+	if (m_stretched) {
+		model = model * Matrix4x4::scale({ 2.0f, 1.0f, 1.0f });
+	}
+
+	// Matriz de normales = INVERSA TRASPUESTA del modelo. Con `model` a secas
+	// solo vale mientras el cubo gire: al estirarlo, la normal se tumbaría
+	// con la superficie y dejaría de ser perpendicular a ella.
+	const Matrix4x4 normal_matrix = model.Inverted().Transposed();
+
+	// Luz: de arriba, algo a la derecha y por delante; con L gira alrededor de Y.
+	const luxel::math::Vector4f light = Matrix4x4::rotateY(m_light_angle) * luxel::math::Vector4f{ 0.5f, 1.0f, 0.7f, 0.0f };
+	const luxel::math::Vector3f light_dir = luxel::math::Vector3f{ light.x, light.y, light.z }.normalized();
+
+	const CubeFrameData frame_data{
 		.mvp           = (m_camera.view_proj_matrix() * model).m,
-		.vertices_slot = m_vertices->bindless_index()
+		.normal_matrix = normal_matrix.m,
+		.light_dir     = { light_dir.x, light_dir.y, light_dir.z, 0.0f },
+		.light_color   = { 1.0f, 0.95f, 0.85f, 0.0f },   // blanco algo cálido
+		.ambient       = { 0.12f, 0.13f, 0.16f, 0.0f }   // lo que llega a las caras en sombra
+	};
+	const luxel::BufferAllocation allocation = frame.allocate(std::as_bytes(std::span(&frame_data, 1)));
+
+	const CubePushConstants push_constants{
+		.frame_data_slot   = allocation.slot_index,
+		.frame_data_offset = allocation.offset,
+		.vertices_slot     = m_vertices->bindless_index()
 	};
 	commands.bind_pipeline(*m_pipelines[m_cull_index]);
 	commands.bind_constants(std::as_bytes(std::span(&push_constants, 1)));
@@ -144,6 +190,7 @@ void CubeScene::render(luxel::Frame& frame, luxel::Size2D extent, luxel::Rendere
 	const std::string lines[] = {
 		"WASD: moverse   E/Q: subir/bajar   flechas: girar",
 		std::format("C: culling = {}   P: {} el giro", k_cull_names[m_cull_index], m_paused ? "reanudar" : "pausar"),
+		std::format("N: estirar en X ({})   L: girar la luz ({})", m_stretched ? "sí" : "no", m_light_spins ? "sí" : "no"),
 		std::format("Cámara: ({:.2f}, {:.2f}, {:.2f})   guiñada {:.0f}º   cabeceo {:.0f}º",
 		            pos.x, pos.y, pos.z, rot.y * k_rad_to_deg, rot.x * k_rad_to_deg),
 	};

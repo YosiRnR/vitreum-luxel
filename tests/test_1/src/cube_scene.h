@@ -24,7 +24,8 @@ public:
 
 	// Entrada y animación (antes de dibujar, como Iria).
 	//   WASD: moverse en horizontal; E/Q: subir/bajar; flechas: girar la cámara;
-	//   C: cambiar el culling (Back -> Front -> None); P: pausar el giro del cubo.
+	//   C: cambiar el culling (Back -> Front -> None); P: pausar el giro del cubo;
+	//   N: estirar el cubo en X; L: hacer girar la luz.
 	void update(float dt, const KeyboardState& keys);
 
 	// Las dos pasadas. font puede ser nullptr (entonces no hay HUD).
@@ -51,4 +52,10 @@ private:
 
 	float m_spin{ 0.0f };                             // ángulo del cubo (radianes)
 	bool m_paused{ false };
+
+	// R5e: luz direccional y escala no uniforme (para ver por qué las normales
+	// necesitan la inversa traspuesta).
+	bool m_stretched{ false };                        // N: estira el cubo x2 en X
+	bool m_light_spins{ false };                      // L: la luz gira alrededor del eje Y
+	float m_light_angle{ 0.0f };
 };
