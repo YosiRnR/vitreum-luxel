@@ -718,11 +718,38 @@ Este proyecto es para APRENDER, no para conseguir código rápido. Eres mi tutor
   sale algo más grande con el mismo `size`; se sospecha `line_height` de GDI
   (`tmHeight`, de `OS/2` `usWinAscent`/`usWinDescent`) frente al nuestro (`hhea`), sin
   comprobar.
-- Siguiente: T6 (opcional) de `docs/ttf-design.md`: kerning con la tabla `kern` (y
-  quizá leer `OS/2` para las métricas de línea). Cambiar el HUD/la UI a la fuente
-  propia queda a elección del usuario.
-  Aparcado: R5 (3D) y más widgets (casillas, deslizadores, menús...) cuando los
-  pida el editor.
+- En curso: R5 (3D). Plan de sub-hitos en `docs/renderers-design.md` (R5a-R5f:
+  textura de profundidad, adjunto + estado de profundidad/culling en el pipeline,
+  arreglar `Camera3D`/`FlyCameraController`, cubo en `test_1`, luz direccional y
+  `luxel_3d`). Decidido: la textura de profundidad la crea la aplicación y se pasa
+  en `RenderingDescriptor` (no es de la swapchain); contrato de cara frontal =
+  antihoraria vista desde la cámara en el NDC de luxel (el `frontFace` que lo
+  cumpla con el viewport invertido se comprobará en R5d). Revisado:
+  `Matrix4x4::perspective` ya es correcta (mano derecha, mira a -Z, Z en [0, 1],
+  +Y arriba). Fallos conocidos para R5c: `Camera3D::recalculate_matrices`
+  compone las rotaciones en orden equivocado (tras girar la guiñada, el cabeceo
+  alabea) y `flat_forward`/`flat_right` del controlador no casan en signo con
+  `rotateY`; el controlador aún no gira.
+  R5a hecho (textura de profundidad): `TextureUsage::DepthAttachment`,
+  `is_depth_format()`/`has_stencil()` en `types.h`. `luxel/src/texture_validation.*`
+  (`validate_texture_descriptor`, sin Vulkan, escrita por el usuario): uso exacto
+  `Sampled` (formato de color, datos de tamaño exacto) o `DepthAttachment`
+  (formato de profundidad, sin datos); no se combinan aún; 1 mip. Lo que dependa de
+  la GPU lo mira `VulkanDevice::create_texture` con `getFormatProperties` (tiling
+  óptimo): la AMD RX 9060 XT del usuario NO admite `D24_UNorm_S8_UInt` como
+  adjunto (usar `D32_Float`). `vulkan_texture_usage.*` (escritas por el usuario):
+  `to_vk_image_usage` (`eTransferDst` solo con `Sampled`, que es lo que se sube) y
+  `to_vk_image_aspect` (D24S8 = profundidad + stencil; las barreras deben cubrir
+  ambos). `VulkanTexture` sin `Sampled` no sube datos ni reserva hueco
+  (`bindless_index() == 0`) y se queda en `Undefined` (la transición será de la
+  pasada, R5b). Visto al probar: Vulkan admite muestrear una imagen de
+  profundidad (mapas de sombras), así que rechazar `Sampled` + D32 es regla
+  NUESTRA y la tiene que poner la validación. `test_deferred` 31 (D32 sin hueco,
+  D24S8 según la GPU, diferida) y 32 (reglas).
+  Siguiente: R5b. Después, opcional: T6 de `docs/ttf-design.md` (kerning con
+  `kern`, quizá `OS/2` para las métricas de línea).
+  Aparcado: más widgets (casillas, deslizadores, menús...) cuando los pida el
+  editor.
 - Entorno de compilación (para el asistente): desde Git Bash, cargar
   `vcvars64.bat` de VS 2026 (`C:\Program Files\Microsoft Visual Studio\18\Insiders\VC\Auxiliary\Build`)
   y `cmake --build out/build/clangcl-debug`. No hay presets de build, solo de

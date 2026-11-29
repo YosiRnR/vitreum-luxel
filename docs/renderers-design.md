@@ -162,7 +162,8 @@ La UI se divide en dos partes que no conviene mezclar:
 ## Lo que le falta hoy al RHI
 
 - ~~**Blending**~~: hecho en R1b.
-- **Profundidad**: no hay depth buffer. Hace falta para el 3D.
+- **Profundidad**: textura de profundidad hecha en R5a; falta usarla como
+  adjunto y el estado de profundidad del pipeline (R5b).
 - ~~**Shaders incrustados**~~: hecho en R1a.
 
 ## Plan de hitos
@@ -229,7 +230,29 @@ La UI se divide en dos partes que no conviene mezclar:
   - Con esto R4 queda completo.
 - **R5. 3D**: depth buffer, `Mesh`, materiales, una luz direccional. Después,
   carga de modelos (OBJ a mano; glTF necesita un parser de JSON, otro posible
-  hito).
+  hito). Decisiones: la textura de profundidad es de la aplicación (sirve igual
+  para render a textura y sombras; se rehace al redimensionar, la destrucción
+  diferida lo cubre) y la cara frontal es la antihoraria vista desde la cámara
+  en el NDC de luxel. `perspective` ya da Z en [0, 1] y +Y arriba.
+  - R5a (hecho): textura de profundidad. `TextureUsage::DepthAttachment` (sin
+    datos ni hueco bindless), validación de la API aparte del backend
+    (`texture_validation.*`) y soporte del formato comprobado por la GPU
+    (D24S8 no existe en AMD: usar D32).
+  - R5b: `RenderingDescriptor` con `Texture* depth` y `clear_depth`; barrera de
+    profundidad (una sola textura para dos frames en vuelo: esperar a la
+    escritura del frame anterior); en el pipeline `depth_format`, test/escritura
+    con `CompareOp` y `CullMode` (`frontFace` interno, según el contrato).
+  - R5c: arreglar `Camera3D` (orden de las rotaciones) y `FlyCameraController`
+    (signos de `flat_forward`/`flat_right`; añadir guiñada y cabeceo limitado),
+    con tests en `test_cameras`.
+  - R5d: cubo girando en una ventana de `test_1` (24 vértices, 36 índices,
+    vertex pulling, MVP en push constants, profundidad rehecha al
+    redimensionar, `FlyCameraController`); comprobar el `frontFace` con culling.
+  - R5e: luz direccional (normales, `Transposed()` para la matriz de normales,
+    Lambert + ambiente en lineal; la swapchain es sRGB).
+  - R5f: biblioteca `luxel_3d` con `Mesh`, `Material` (tipo = pipeline,
+    instancia = struct en storage buffer) y `Renderer3D`
+    (`begin`/`submit`/`end`, ordenado por pipeline).
 - **R6. Capa de motor**: `Scene`, entidades y componentes. Va al final a
   propósito: con renderers que funcionen se sabe qué necesita la escena.
 
