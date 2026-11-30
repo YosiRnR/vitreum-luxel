@@ -918,9 +918,39 @@ Este proyecto es para APRENDER, no para conseguir código rápido. Eres mi tutor
   x16 (nítido mucho más lejos). Lo que más se nota: la cara lateral del suelo
   (0,2 de alto con la UV repetida 7 veces: huella muy alargada), rayas sin
   mipmaps, mancha borrosa con trilineal y rayas limpias con anisotropía.
-  Siguiente: por decidir. Candidatos: cargar mallas de fichero (lector propio de
-  OBJ o glTF con JSON hecho a mano; el usuario ya usó glTF con cgltf), R6 (capa
-  de motor), T6 de `docs/ttf-design.md` (kerning), transparencia y sombras en 3D.
+  Otros candidatos para después: glTF con JSON hecho a mano (el usuario ya usó
+  glTF con cgltf), R6 (capa de motor), T6 de `docs/ttf-design.md` (kerning),
+  transparencia y sombras en 3D.
+- En curso: hito M (mallas OBJ en `luxel_3d`; diseño y sub-hitos M1-M4 en
+  `docs/renderers-design.md`). API: `luxel/obj.h` con `MeshData
+  parse_obj(string_view texto)` (no lee ficheros: la aplicación lee el `.obj` y
+  hace `Mesh(device, parse_obj(texto))`). Por dentro, dos pasos en
+  `luxel_3d/src/obj_reader.h` (`detail::`): `read_obj` (texto -> `ObjData` en
+  crudo) y `build_obj_mesh` (`ObjData` -> `MeshData`); `obj_error(línea, msg)`
+  lanza `runtime_error("obj línea N: ...")` para los dos.
+  M1 hecho (`obj_reader.cpp`, escrito por el asistente): líneas (sin `\r`,
+  comentarios `#` hasta el final) y palabras como `string_view` sin copiar;
+  `v` (3 números; un cuarto o un color se ignoran), `vt` (1 a 3; sin v = 0, V
+  aún sin voltear), `vn` (3); números con `from_chars` (no `strtof`: depende
+  del locale), la palabra entera, '+' delante aceptado, inf/nan rechazados;
+  `f` con 3 o más esquinas `p`, `p/t`, `p//n`, `p/t/n` -> `ObjCorner`
+  {pos, uv, normal} con los índices TAL CUAL (0 = no viene; el 0 del fichero
+  es error) en un único vector `corners`; `ObjFace` (línea, primera esquina,
+  número de esquinas y cuántas posiciones/UV/normales había ANTES de esa
+  línea, para los negativos y el rango). Se ignoran `o`, `g`, `s`, `usemtl`,
+  `mtllib`, `l`, `p` y `vp`; otra palabra clave = error (distingue mayúsculas).
+  `parse_obj` = `build_obj_mesh(read_obj(texto))`. `test_renderer3d` 7 (OBJ
+  bien escrito con `\r\n`, tabuladores, ignorados y contadores; con el locale
+  `es-ES` puesto) y 8 (17 errores, cada uno con su línea). Probado también con
+  MSVC (el literal "línea" sale bien).
+  M2 (del usuario, pendiente): `luxel_3d/src/obj_mesh.cpp` tiene el esqueleto
+  con pistas (resolver índices a base 0 con su rango, clave (pos, uv, normal)
+  con `operator==` y hash para `unordered_map`, abanico, `v' = 1 - v`). Los
+  tests 9-12 ya están escritos en `test_renderer3d` (cubo de 8 posiciones y 6
+  normales = 24 vértices y 36 índices, igual con negativos; UV y abanico;
+  esquinas repetidas; fuera de rango con la línea) y se activan con
+  `k_obj_m2_done = true`. Mientras, `build_obj_mesh` lanza `logic_error`.
+  Luego M3 (normales que faltan) y M4 (modelo en la escena 3D de `test_1`).
 - Entorno de compilación (para el asistente): desde Git Bash, cargar
   `vcvars64.bat` de VS 2026 (`C:\Program Files\Microsoft Visual Studio\18\Insiders\VC\Auxiliary\Build`)
   y `cmake --build out/build/clangcl-debug`. No hay presets de build, solo de

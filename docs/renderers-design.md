@@ -159,6 +159,37 @@ La UI se divide en dos partes que no conviene mezclar:
   `TextureUsage::DepthStencil`, adjunto en `begin_rendering`, depth test en el
   pipeline).
 
+## Lector de OBJ (hito M)
+
+Decidido con el usuario:
+
+- **API**: `luxel/obj.h` con `MeshData parse_obj(std::string_view texto)`,
+  solo std. Recibe el texto, no una ruta (el núcleo no lee ficheros); la
+  aplicación hace `Mesh(device, parse_obj(texto))`.
+- **Formato**: `v`, `vt`, `vn` y `f`. Índices desde 1; negativos = desde lo
+  definido hasta esa línea (`-1` = el último). Esquinas `a`, `a/b`, `a//c`,
+  `a/b/c`. Caras de más de 3 lados en abanico (0-1-2, 0-2-3...). Se ignoran
+  comentarios, `o`, `g`, `s`, `usemtl`, `mtllib`, `l`, `p` y `vp`; cualquier
+  otra palabra clave es un error (mejor enterarse que dibujar algo raro).
+- **Convenciones**: OBJ ya es +Y arriba y antihorario visto desde fuera, como
+  luxel; solo la V cambia (`v' = 1 - v`: en luxel la (0,0) es la esquina de
+  arriba, R1c).
+- **Números** con `std::from_chars`, no `strtof`: esa depende del locale de C
+  y con el sistema en español esperaría coma decimal.
+- **Errores**: `std::runtime_error` con la línea ("obj línea 12: índice 9
+  fuera de rango (hay 8 posiciones)").
+- **Dos pasos** (`luxel_3d/src/obj_reader.h`, `detail::`):
+  1. `read_obj`: texto -> `ObjData` (posiciones, UV, normales, esquinas con los
+     índices en crudo y caras con su línea y lo que había definido antes).
+     Solo sintaxis.
+  2. `build_obj_mesh`: resuelve y valida índices, junta las esquinas con la
+     misma clave (pos, uv, normal) con un `unordered_map` (un cubo de 8
+     posiciones y 6 normales da 24 vértices, no 36), triangula en abanico,
+     voltea la V y (M3) calcula las normales que falten: las esquinas sin `vn`
+     comparten clave con normal "ausente", así las caras que se tocan quedan
+     suavizadas; a cada una se le suma el producto vectorial SIN normalizar de
+     su cara (ya pondera por área) y se normaliza al final.
+
 ## Lo que le falta hoy al RHI
 
 - ~~**Blending**~~: hecho en R1b.
@@ -301,6 +332,14 @@ La UI se divide en dos partes que no conviene mezclar:
       Orden estable por (pipeline, malla) con `detail::order_draws`; un
       cambio de pipeline por tipo. Casos 5-6 de `test_renderer3d` y 38 de
       `test_deferred`.
+- **M. Mallas de fichero (OBJ)**, en `luxel_3d`. Detalles en "Lector de OBJ".
+  - M1 (hecho): `read_obj`, texto -> `ObjData` en crudo (sintaxis, números con
+    `from_chars`, errores con línea). Casos 7 y 8 de `test_renderer3d`.
+  - M2 (del usuario): `build_obj_mesh`: índices a base 0 con su rango, esquinas
+    repetidas juntadas con `unordered_map`, abanico y V volteada. Tests 9-12
+    ya escritos (`k_obj_m2_done`).
+  - M3 (del usuario): normales que faltan, suavizadas.
+  - M4: un modelo de verdad en la escena 3D de `test_1`.
 - **R6. Capa de motor**: `Scene`, entidades y componentes. Va al final a
   propósito: con renderers que funcionen se sabe qué necesita la escena.
 
