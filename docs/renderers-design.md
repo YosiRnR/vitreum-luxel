@@ -295,7 +295,12 @@ La UI se divide en dos partes que no conviene mezclar:
       slot y offset de cada uno (los shaders suman SIEMPRE el offset de su
       reserva) y un `draw_indexed` por objeto, sin volver a enlazar índices si
       la malla se repite. Caso 37 de `test_deferred`.
-    - R5f-3: tabla de materiales con textura, `Unlit`, orden por pipeline.
+    - R5f-3 (hecho; R5 completo): materiales `Lit`/`Unlit` con color,
+      textura (`_SRGB` si es de color: sin `pow` en el PS) y `uv_scale`, en
+      una tabla subida entera por lote; `MaterialHandle{}` = Lit blanco.
+      Orden estable por (pipeline, malla) con `detail::order_draws`; un
+      cambio de pipeline por tipo. Casos 5-6 de `test_renderer3d` y 38 de
+      `test_deferred`.
 - **R6. Capa de motor**: `Scene`, entidades y componentes. Va al final a
   propósito: con renderers que funcionen se sabe qué necesita la escena.
 

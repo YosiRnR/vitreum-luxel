@@ -718,7 +718,7 @@ Este proyecto es para APRENDER, no para conseguir código rápido. Eres mi tutor
   sale algo más grande con el mismo `size`; se sospecha `line_height` de GDI
   (`tmHeight`, de `OS/2` `usWinAscent`/`usWinDescent`) frente al nuestro (`hhea`), sin
   comprobar.
-- En curso: R5 (3D). Plan de sub-hitos en `docs/renderers-design.md` (R5a-R5f:
+- Hecho: R5 (3D). Plan de sub-hitos en `docs/renderers-design.md` (R5a-R5f:
   textura de profundidad, adjunto + estado de profundidad/culling en el pipeline,
   arreglar `Camera3D`/`FlyCameraController`, cubo en `test_1`, luz direccional y
   `luxel_3d`). Decidido: la textura de profundidad la crea la aplicación y se pasa
@@ -816,7 +816,7 @@ Este proyecto es para APRENDER, no para conseguir código rápido. Eres mi tutor
   traspuesta de una escala x2 deja su normal de largo 0,5). Teclas N (estirar
   x2 en X) y L (girar la luz). `test_cameras` caso 14 (traspuesta y la normal
   perpendicular a la tangente solo con la inversa traspuesta).
-  R5f (en curso; diseño y sub-hitos en `docs/renderers-design.md`).
+  R5f (hecho; diseño y sub-hitos en `docs/renderers-design.md`).
   R5f-1 hecho (mallas): biblioteca `luxel_3d/` (como `luxel_2d`: solo API
   pública, `PUBLIC luxel`; en el CMakeLists raíz tras `luxel_ttf`). Cabecera
   `include/luxel/mesh.h`: `Vertex3D` (`position[3]`, `normal[3]`, `uv[2]`,
@@ -859,9 +859,35 @@ Este proyecto es para APRENDER, no para conseguir código rápido. Eres mi tutor
   fuera `cube_mesh.*`, los shaders del cubo y la tecla C (culling fijo `Back`).
   `test_deferred` 37 (lote vacío, k_max + 10 objetos = 2 trozos y otros tantos
   draws, `logic_error`).
-  Siguiente: R5f-3 (tabla de materiales con textura, `Unlit`, orden por
-  pipeline y malla). Después, opcional: T6 de `docs/ttf-design.md` (kerning con
-  `kern`, quizá `OS/2` para las métricas de línea).
+  R5f-3 hecho (R5f y R5 completos; `order_draws` y los dos pixel shaders los
+  escribió el usuario): materiales en `renderer3d.h`: `MaterialType` (`Lit`,
+  `Unlit`: un pipeline por tipo, mismo VS `mesh_vs.hlsl`), `MaterialDescriptor`
+  (tipo, `base_color` sRGB, `base_texture` con uso `Sampled` o nullptr = blanca
+  1x1, `sampler` o nullptr = lineal con Repeat, `uv_scale`) y `MaterialHandle`
+  (número; `{}` = material 0, Lit blanco, creado por el constructor).
+  `create_material` (`invalid_argument` sin tocar la tabla si la textura no es
+  `Sampled` o hay `k_max_materials` = 1 MB / 32) guarda `Ref` a textura y
+  sampler; los materiales viven lo que el renderer (borrarlos, pendiente).
+  `submit(mesh, model, material)` (`invalid_argument` si el handle no es suyo).
+  GPU: `MaterialRecord` de 32 bytes (color lineal, `uv_scale`, huecos de
+  textura y sampler), tabla entera subida una vez por lote; `ObjectRecord`
+  sigue en 144 (`material_index` en vez del color); push constants de 28 bytes
+  (+ slot y offset de la tabla). El VS aplica `uv_scale` por vértice. Sin `pow`
+  en los PS: las texturas de color van en `_SRGB` (la GPU las pasa a lineal al
+  muestrear, antes de filtrar). Orden: `luxel_3d/src/draw_order.*`
+  (`detail::DrawKey {pipeline, mesh}`, `order_draws` con `stable_sort`
+  lexicográfico; solo std); `end()` copia los registros en ese orden
+  (`m_sorted_records`) y reenlaza pipeline/índices solo si cambian;
+  `last_pipeline_bind_count()`. Tests: `test_renderer3d` 5 y 6 (ejemplos y
+  20.000 claves al azar: permutación, orden y estabilidad), `test_deferred` 38
+  (validación, textura sRGB, Lit/Unlit mezclados = 2 cambios de pipeline,
+  soltar textura y sampler). `test_1`: suelo de baldosas (2x2 sRGB, `Nearest`,
+  `uv_scale` 7), materiales en el anillo y un "sol" `Unlit` en la dirección de
+  la luz (enviado el primero: el orden lo deja tras los Lit). Visto: a lo lejos
+  las baldosas hacen dientes (sin mipmaps).
+  Siguiente: por decidir (R6, capa de motor, o antes T6 de `docs/ttf-design.md`:
+  kerning con `kern`, quizá `OS/2` para las métricas de línea). Candidatos
+  sueltos de 3D: mipmaps, cargar mallas de fichero, transparencia, sombras.
   Aparcado: más widgets (casillas, deslizadores, menús...) cuando los pida el
   editor.
 - Entorno de compilación (para el asistente): desde Git Bash, cargar
