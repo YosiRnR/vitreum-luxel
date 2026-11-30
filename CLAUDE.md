@@ -1089,6 +1089,21 @@ Este proyecto es para APRENDER, no para conseguir código rápido. Eres mi tutor
   niebla). Queda una línea suave donde la bruma toca el fondo pintado (se
   podría tapar con una franja de bruma en el fondo). Test 43 de
   `test_deferred` (validación, lote con niebla, apagada y `begin` antiguo).
+  Recursos de verdad (tras G3, en `tests/assets/`, sin versionar; todos CC0):
+  "Ultimate Stylized Nature Pack" de Quaternius (carpeta tal cual: `OBJ/` con
+  `.obj` + `.mtl`, `Textures/`) y `Ground Textures/Ground037_2K-PNG_Color.png`
+  de ambientCG. Las rocas (`Rock_1..3`, un solo `usemtl Rock`, atlas
+  `Textures/Rocks.png`) sustituyen a las esferas; el suelo usa la textura de
+  ambientCG con mipmaps y anisotropía (`load_png_texture` admite
+  `mip_levels`), una repetición cada `k_ground_tile` = 4. Si faltan, vuelven
+  las esferas y el damero. Visto en el pack: los árboles tienen DOS
+  materiales (`..._Bark` y `..._Leaves`) y el `.mtl` no nombra texturas (solo
+  `Kd` 0,64): la textura se deduce del nombre del material
+  (`Textures/<material>.png`); las hojas y arbustos son tarjetas con alfa que
+  se ven por las dos caras; `Textures/Grass.png` es un degradado para las
+  briznas, no un suelo. Siguiente: M5 (OBJ por material: una malla por
+  `usemtl` con su nombre; materiales de dos caras sin culling; árboles,
+  arbustos y flores de Quaternius en el juego).
   Visto: Visual Studio dejó `.vs/CMakeWorkspaceSettings.json` con
   `"enableCMake": false` (sin configuraciones ni objetivos); se arregla con VS
   cerrado borrando `.vs` (es solo estado del IDE) o poniéndolo a `true`.
