@@ -1,5 +1,6 @@
 // Pruebas de la parte de CPU de luxel_3d (hito R5f), sin GPU:
 //   - order_draws (R5f-3): el orden de dibujo de Renderer3D.
+//   - el lector de OBJ (hito M): read_obj (M1) y parse_obj (M2, M3).
 //   - make_cube y make_sphere: número de vértices e índices, normales de
 //     longitud 1 hacia fuera, UV en [0, 1], índices en rango y triángulos
 //     ANTIHORARIOS vistos desde fuera (el contrato de cara frontal de luxel).
@@ -9,6 +10,12 @@
 
 #include <luxel/mesh.h>
 #include "draw_order.h"
+#include "obj_reader.h"
+#include <luxel/obj.h>
+#include <clocale>
+#include <cstring>
+#include <string>
+#include <string_view>
 #include <cmath>
 #include <cstdint>
 #include <iostream>
@@ -283,6 +290,237 @@ static void test_order_draws_random()
 	CHECK(stable);
 }
 
+// ----------------------------------------------------------------------------
+// Lector de OBJ (hito M). Los OBJ van escritos aquí mismo, como texto.
+// ----------------------------------------------------------------------------
+
+// Lanza "parse" (read_obj o parse_obj) con "text" y comprueba que sale
+// runtime_error cuyo mensaje empieza por "obj línea <line>: " y contiene
+// "fragment".
+template <typename F>
+static void expect_obj_error(F&& parse, std::string_view text, size_t line, std::string_view fragment, int test_line)
+{
+	try {
+		(void)parse(text);
+		check(false, "deberia lanzar runtime_error", test_line);
+	}
+	catch (const std::runtime_error& e) {
+		const std::string message = e.what();
+		const std::string prefix = "obj l\xC3\xADnea " + std::to_string(line) + ": ";
+		const bool ok = message.rfind(prefix, 0) == 0 && message.find(fragment) != std::string::npos;
+		if (!ok) { std::cout << "  mensaje: " << message << "\n"; }
+		check(ok, "mensaje de error con su linea", test_line);
+	}
+}
+
+// 7) read_obj (M1) con un OBJ bien escrito: números, las cuatro formas de
+//    esquina, negativos en crudo, lo que se ignora y los contadores por cara.
+static void test_obj_read()
+{
+	using namespace luxel::detail;
+	std::cout << "[7] read_obj\n";
+
+	// \r\n en algunas líneas, tabuladores, comentarios al final, palabras
+	// ignoradas, '+' y exponentes, "v" con cuarto número y con color, "vt"
+	// con un solo número.
+	const std::string_view text =
+		"# cabecera\r\n"                  // 1
+		"mtllib cosas.mtl\n"              // 2
+		"o Cubo\n"                        // 3
+		"v 1.5 -2 3e-1\r\n"               // 4
+		"v\t+0.25   .5 -0   # comentario\n" // 5
+		"v 0 0 0 1\n"                     // 6
+		"v 1 1 1 0.2 0.3 0.4\n"           // 7
+		"\n"                              // 8
+		"   \t  \n"                       // 9
+		"vt 0.25\n"                       // 10
+		"vt 0.5 0.75 0\n"                 // 11
+		"vn 0 0 1\n"                      // 12
+		"g grupo\n"                       // 13
+		"usemtl rojo\n"                   // 14
+		"s off\n"                         // 15
+		"f 1 2 3\n"                       // 16
+		"f 1/1 2/2 3/1 4/2\n"             // 17
+		"v 9 9 9\n"                       // 18
+		"f 1//1 2//1 5//1\n"              // 19
+		"f -1/-2/-1 -2/-1/-1 -3/1/1\n"    // 20
+		"l 1 2";                          // 21, sin '\n' al final
+
+	// from_chars no depende del locale: con el de España (coma decimal) tiene
+	// que dar lo mismo. Si el sistema no lo tiene, se prueba con el "C".
+	const char* previous = std::setlocale(LC_ALL, nullptr);
+	const std::string saved = previous ? previous : "C";
+	std::setlocale(LC_ALL, "es-ES");
+	ObjData obj;
+	try { obj = read_obj(text); }
+	catch (const std::exception& e) { std::cout << "  " << e.what() << "\n"; check(false, "read_obj sin errores", __LINE__); }
+	std::setlocale(LC_ALL, saved.c_str());
+
+	CHECK(obj.positions.size() == 5);
+	CHECK(obj.uvs.size() == 2);
+	CHECK(obj.normals.size() == 1);
+	CHECK(obj.faces.size() == 4);
+	CHECK(obj.corners.size() == 13);
+	if (obj.positions.size() != 5 || obj.faces.size() != 4 || obj.corners.size() != 13 || obj.uvs.size() != 2) { return; }
+
+	CHECK(obj.positions[0][0] == 1.5f && obj.positions[0][1] == -2.0f && obj.positions[0][2] == 0.3f);
+	CHECK(obj.positions[1][0] == 0.25f && obj.positions[1][1] == 0.5f && obj.positions[1][2] == 0.0f);
+	CHECK(obj.positions[3][0] == 1.0f && obj.positions[3][2] == 1.0f);  // el color se ignora
+	CHECK(obj.uvs[0][0] == 0.25f && obj.uvs[0][1] == 0.0f);             // sin v -> 0
+	CHECK(obj.uvs[1][0] == 0.5f && obj.uvs[1][1] == 0.75f);              // V sin voltear todavía
+	CHECK(obj.normals[0][2] == 1.0f);
+
+	// Caras: línea, esquinas y lo que había definido antes de cada una.
+	const ObjFace& f0 = obj.faces[0];
+	CHECK(f0.line == 16 && f0.first_corner == 0 && f0.corner_count == 3);
+	CHECK(f0.position_count == 4 && f0.uv_count == 2 && f0.normal_count == 1);
+	const ObjFace& f1 = obj.faces[1];
+	CHECK(f1.line == 17 && f1.first_corner == 3 && f1.corner_count == 4);
+	const ObjFace& f2 = obj.faces[2];
+	CHECK(f2.line == 19 && f2.position_count == 5);                       // ya cuenta el "v 9 9 9"
+	const ObjFace& f3 = obj.faces[3];
+	CHECK(f3.line == 20 && f3.first_corner == 10 && f3.corner_count == 3);
+
+	auto same = [](const ObjCorner& c, int32_t p, int32_t t, int32_t n) {
+		return c.position == p && c.uv == t && c.normal == n;
+	};
+	CHECK(same(obj.corners[0], 1, 0, 0));      // "1"
+	CHECK(same(obj.corners[4], 2, 2, 0));      // "2/2"
+	CHECK(same(obj.corners[9], 5, 0, 1));      // "5//1"
+	CHECK(same(obj.corners[10], -1, -2, -1));  // negativos tal cual
+	CHECK(same(obj.corners[12], -3, 1, 1));
+
+	// Vacío o solo comentarios: nada, sin error.
+	const ObjData empty = read_obj("# nada\n\n");
+	CHECK(empty.positions.empty() && empty.faces.empty());
+	CHECK(read_obj("").faces.empty());
+}
+
+// 8) read_obj (M1) con errores de sintaxis: cada uno con su línea.
+static void test_obj_read_errors()
+{
+	std::cout << "[8] read_obj: errores\n";
+	auto read = [](std::string_view t) { return luxel::detail::read_obj(t); };
+
+	expect_obj_error(read, "v 1 2\n", 1, "al menos 3", __LINE__);
+	expect_obj_error(read, "v 0 0 0\nv 1,5 2 3\n", 2, "\"1,5\" no es un n", __LINE__);
+	expect_obj_error(read, "v 1 2 3x\n", 1, "\"3x\"", __LINE__);
+	expect_obj_error(read, "v 1 2 nan\n", 1, "\"nan\"", __LINE__);
+	expect_obj_error(read, "v 1 2 inf\n", 1, "\"inf\"", __LINE__);
+	expect_obj_error(read, "v 1 2 +\n", 1, "\"+\"", __LINE__);
+	expect_obj_error(read, "vt\n", 1, "al menos 1", __LINE__);
+	expect_obj_error(read, "vn 0 1\n", 1, "al menos 3", __LINE__);
+	expect_obj_error(read, "\n\nf 1 2\n", 3, "2 esquinas", __LINE__);
+	expect_obj_error(read, "f 1 0 2\n", 1, "0", __LINE__);
+	expect_obj_error(read, "f 1 2 3/1/1/1\n", 1, "3 partes", __LINE__);
+	expect_obj_error(read, "f 1 /1 2\n", 1, "sin posici", __LINE__);
+	expect_obj_error(read, "f 1 2 3a\n", 1, "mal escrita", __LINE__);
+	expect_obj_error(read, "f 1 2 1.5\n", 1, "mal escrita", __LINE__);
+	expect_obj_error(read, "f 1 2 99999999999\n", 1, "demasiado grande", __LINE__);
+	expect_obj_error(read, "# bien\nvx 1 2 3\n", 2, "desconocida \"vx\"", __LINE__);
+	expect_obj_error(read, "V 1 2 3\n", 1, "desconocida", __LINE__); // distingue mayúsculas
+}
+
+// ----------------------------------------------------------------------------
+// Casos 9 a 12: build_obj_mesh / parse_obj (M2). Ponlo a true cuando lo
+// tengas escrito en luxel_3d/src/obj_mesh.cpp.
+// ----------------------------------------------------------------------------
+constexpr bool k_obj_m2_done = false;
+
+// Cubo de lado 1 con 8 posiciones, 6 normales y una cara de 4 lados por cada
+// normal (antihorarias vistas desde fuera). Con "negative", los mismos
+// índices contados hacia atrás (todas las v y vn van antes de las caras).
+static std::string cube_obj(bool negative)
+{
+	const char* header =
+		"v -0.5 -0.5  0.5\nv  0.5 -0.5  0.5\nv  0.5  0.5  0.5\nv -0.5  0.5  0.5\n"
+		"v -0.5 -0.5 -0.5\nv  0.5 -0.5 -0.5\nv  0.5  0.5 -0.5\nv -0.5  0.5 -0.5\n"
+		"vn 0 0 1\nvn 0 0 -1\nvn 1 0 0\nvn -1 0 0\nvn 0 1 0\nvn 0 -1 0\n";
+	const int faces[6][4] = { { 1, 2, 3, 4 }, { 6, 5, 8, 7 }, { 2, 6, 7, 3 },
+	                          { 5, 1, 4, 8 }, { 4, 3, 7, 8 }, { 5, 6, 2, 1 } };
+	std::string text = header;
+	for (int f = 0; f < 6; ++f) {
+		text += "f";
+		for (int c = 0; c < 4; ++c) {
+			const int p = negative ? faces[f][c] - 9 : faces[f][c];
+			const int n = negative ? (f + 1) - 7 : f + 1;
+			text += " " + std::to_string(p) + "//" + std::to_string(n);
+		}
+		text += "\n";
+	}
+	return text;
+}
+
+// 9) El cubo: 24 vértices (no 36: las esquinas repetidas de cada cara se
+//    juntan; no 8: cada posición va con 3 normales distintas), 36 índices,
+//    cerrado y hacia fuera. Con índices negativos, exactamente lo mismo.
+static void test_obj_cube()
+{
+	std::cout << "[9] parse_obj: cubo\n";
+	const luxel::MeshData cube = luxel::parse_obj(cube_obj(false));
+	CHECK(cube.vertices.size() == 24);
+	CHECK(cube.indices.size() == 36);
+	const MeshStats s = check_mesh(cube, __LINE__);
+	CHECK(s.degenerate == 0);
+	CHECK(near(s.area, 6.0, 1e-5));
+	CHECK(near(s.volume, 1.0, 1e-5));
+
+	const luxel::MeshData neg = luxel::parse_obj(cube_obj(true));
+	bool equal = neg.indices == cube.indices && neg.vertices.size() == cube.vertices.size();
+	for (size_t i = 0; equal && i < cube.vertices.size(); ++i) {
+		equal = std::memcmp(&neg.vertices[i], &cube.vertices[i], sizeof(luxel::Vertex3D)) == 0;
+	}
+	CHECK(equal);
+}
+
+// 10) UV (v' = 1 - v), esquinas sin UV a (0, 0) y abanico de un pentágono.
+static void test_obj_uv_and_fan()
+{
+	std::cout << "[10] parse_obj: UV y abanico\n";
+	const luxel::MeshData m = luxel::parse_obj(
+		"v 0 0 0\nv 1 0 0\nv 2 1 0\nv 1 2 0\nv 0 1 0\n"
+		"vt 0.25 0.75\nvt 1 0\nvn 0 0 1\n"
+		"f 1/1/1 2/2/1 3//1 4//1 5//1\n");
+	CHECK(m.vertices.size() == 5);
+	CHECK((m.indices == std::vector<uint32_t>{ 0, 1, 2, 0, 2, 3, 0, 3, 4 }));
+	if (m.vertices.size() != 5) { return; }
+	CHECK(m.vertices[0].uv[0] == 0.25f && m.vertices[0].uv[1] == 0.25f);
+	CHECK(m.vertices[1].uv[0] == 1.0f && m.vertices[1].uv[1] == 1.0f);
+	CHECK(m.vertices[2].uv[0] == 0.0f && m.vertices[2].uv[1] == 0.0f);
+	CHECK(m.vertices[4].position[0] == 0.0f && m.vertices[4].position[1] == 1.0f);
+	CHECK(m.vertices[4].normal[2] == 1.0f);
+}
+
+// 11) Juntar esquinas: la misma (pos, uv, normal) es el mismo vértice
+//     aunque venga en otra cara o con índices negativos; si cambia una sola
+//     de las tres, es otro.
+static void test_obj_dedup()
+{
+	std::cout << "[11] parse_obj: esquinas repetidas\n";
+	const luxel::MeshData m = luxel::parse_obj(
+		"v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nvt 0 0\nvt 1 1\nvn 0 0 1\n"
+		"f 1/1/1 2/1/1 3/1/1\n"
+		"f -4/-2/-1 3/1/1 4/1/1\n"   // 1/1/1 y 3/1/1 repetidas
+		"f 1/2/1 2/1/1 3/1/1\n");    // 1/2/1: otra UV -> vértice nuevo
+	CHECK(m.vertices.size() == 5);
+	CHECK((m.indices == std::vector<uint32_t>{ 0, 1, 2, 0, 2, 3, 4, 1, 2 }));
+}
+
+// 12) Índices fuera de rango, con la línea y lo que había.
+static void test_obj_range_errors()
+{
+	std::cout << "[12] parse_obj: fuera de rango\n";
+	auto parse = [](std::string_view t) { return luxel::parse_obj(t); };
+	const std::string eight = "v 0 0 0\nv 0 0 0\nv 0 0 0\nv 0 0 0\nv 0 0 0\nv 0 0 0\nv 0 0 0\nv 0 0 0\n";
+
+	expect_obj_error(parse, eight + "\n\n\nf 1 2 9\n", 12, "9 fuera de rango (hay 8 posiciones)", __LINE__);
+	expect_obj_error(parse, eight + "f 1 2 -9\n", 9, "-9 fuera de rango (hay 8 posiciones)", __LINE__);
+	expect_obj_error(parse, eight + "vt 0 0\nf 1/1 2/2 3/1\n", 10, "fuera de rango (hay 1 UV)", __LINE__);
+	expect_obj_error(parse, eight + "f 1//1 2//1 3//1\n", 9, "fuera de rango (hay 0 normales)", __LINE__);
+	// Un negativo cuenta desde lo definido HASTA ESA LÍNEA, no hasta el final.
+	expect_obj_error(parse, "v 0 0 0\nv 0 0 0\nf -1 -2 -3\nv 0 0 0\n", 3, "fuera de rango (hay 2 posiciones)", __LINE__);
+}
+
 int main()
 {
 	std::cout << std::unitbuf;
@@ -292,6 +530,17 @@ int main()
 	test_sphere_triangles();
 	test_order_draws();
 	test_order_draws_random();
+	test_obj_read();
+	test_obj_read_errors();
+	if constexpr (k_obj_m2_done) {
+		test_obj_cube();
+		test_obj_uv_and_fan();
+		test_obj_dedup();
+		test_obj_range_errors();
+	}
+	else {
+		std::cout << "[9-12] parse_obj: pendientes del M2 (k_obj_m2_done)\n";
+	}
 
 	if (g_failures == 0) {
 		std::cout << "TODO OK\n";

@@ -9,6 +9,7 @@ project(luxel_3d LANGUAGES CXX)
 # R5f-1: mallas (Vertex3D, MeshData, Mesh) y generadores.
 # R5f-2: Renderer3D con el material "Lit".
 # R5f-3: materiales (Lit y Unlit, color y textura) y orden de dibujo.
+# M: lector de OBJ (parse_obj: texto -> MeshData; no lee ficheros).
 add_library(luxel_3d STATIC
     "include/luxel/mesh.h"
     "src/mesh.cpp"
@@ -17,6 +18,10 @@ add_library(luxel_3d STATIC
     "src/renderer3d.cpp"
     "src/draw_order.h"
     "src/draw_order.cpp"
+    "include/luxel/obj.h"
+    "src/obj_reader.h"
+    "src/obj_reader.cpp"
+    "src/obj_mesh.cpp"
 )
 
 # Shaders de Renderer3D, incrustados como cabeceras privadas (mesh_vs_spv.h,
