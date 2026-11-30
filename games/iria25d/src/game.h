@@ -37,7 +37,7 @@ public:
 	// Lógica: entrada y simulación de dt segundos. Antes de render.
 	void update(float dt, const KeyboardState& keys);
 
-	// Las dos pasadas: 3D con profundidad y HUD encima.
+	// Tres pasadas: fondo pintado (2D), mundo 3D con profundidad y HUD encima.
 	void render(luxel::Frame& frame, luxel::Size2D extent);
 
 private:
@@ -62,6 +62,9 @@ private:
 	luxel::Ref<luxel::Sampler> m_sprite_sampler;
 	luxel::MaterialHandle m_iria_material;
 	luxel::MaterialHandle m_shadow_material;
+
+	// Fondo pintado (G3a): detrás de todo, en una pasada 2D previa, con parallax.
+	luxel::Ref<luxel::Texture> m_background;   // vacío si falta el PNG (queda el cielo liso)
 
 	// Decorado OBJ (suzanne, tetera, vaca): cada uno con su sitio en el mundo.
 	struct Prop

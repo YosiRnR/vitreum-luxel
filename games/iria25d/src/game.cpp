@@ -1,5 +1,6 @@
 #include "game.h"
 #include "image_loading.h"
+#include "parallax.h"
 #include "ttf_font.h"
 #include <algorithm>
 #include <cmath>
@@ -37,6 +38,11 @@ namespace
 	constexpr float k_iria_sprite_size = 2.6f;
 	constexpr float k_iria_scale       = k_iria_sprite_size / 0.9f;
 	constexpr const char* k_iria_sheet_file = "Iria-sprite-sheet.png";
+
+	// Fondo pintado (G3a): 1,3 veces mayor que lo justo para cubrir la ventana;
+	// ese 30 % de más es lo que se desplaza de un extremo del camino al otro.
+	constexpr const char* k_background_file = "forest_00001_.png";
+	constexpr float k_background_zoom = 1.3f;
 
 	// Celda n de una hoja de columns x rows -> su rectángulo de UV (como
 	// sprite_sheet_uv de test_1, pero devolviendo el UvRect de Renderer3D).
@@ -141,6 +147,7 @@ Game::Game(luxel::Device& device, luxel::Format color_format)
 	// y su sombra) con recorte por alfa: lo transparente del PNG se descarta y
 	// no tapa lo de detrás. Sampler lineal con ClampToEdge: con Repeat, el
 	// filtrado del borde de una celda podría mezclar el borde opuesto de la hoja.
+	m_background = load_png_texture(device, k_background_file);
 	m_iria_sheet = load_png_texture(device, k_iria_sheet_file);
 	m_sprite_sampler = device.create_sampler({
 		.mag_filter     = luxel::SamplerFilter::Linear,
@@ -220,8 +227,29 @@ void Game::render(luxel::Frame& frame, luxel::Size2D extent)
 
 	auto& commands = frame.commands();
 
-	// --- Pasada 1: el mundo, con profundidad ---
-	commands.begin_rendering({ .clear = { 0.55f, 0.75f, 0.95f, 1.0f }, .depth = m_depth.get() });   // cielo
+	// --- Pasada 1: el fondo pintado (G3a), en 2D y sin profundidad ---
+	// Va en su propia pasada ANTES del mundo: así todo lo 3D queda delante sin
+	// tener que ponerlo "lejos" en el mundo. El parallax: travel dice dónde
+	// está la cámara dentro del camino (-1 a +1) y place_background desplaza
+	// la imagen solo lo que le sobra, así que se mueve más despacio que el suelo.
+	commands.begin_rendering({ .clear = { 0.55f, 0.75f, 0.95f, 1.0f } });   // cielo (si falta el fondo)
+	if (m_background)
+	{
+		const float aspect = static_cast<float>(m_background->width()) / static_cast<float>(m_background->height());
+		const float travel = m_camera.position().x / k_walk_x;
+		const BackgroundPlacement bg = place_background(width, height, aspect, k_background_zoom, travel);
+		m_r2d.begin_ui(frame, width, height);
+		m_r2d.draw_quad({
+			.position = { bg.left + 0.5f * bg.width, bg.top + 0.5f * bg.height },   // Quad va por el CENTRO
+			.size     = { bg.width, bg.height },
+			.texture  = m_background.get()
+		});
+		m_r2d.end();
+	}
+	commands.end_rendering();
+
+	// --- Pasada 2: el mundo, con profundidad, CARGANDO el fondo ---
+	commands.begin_rendering({ .clear = {}, .color_load = luxel::LoadOp::Load, .depth = m_depth.get() });
 	m_r3d.begin(frame, m_camera.view_proj_matrix(), {
 		.direction = { -0.4f, 1.0f, 0.6f },        // sol arriba a la izquierda, algo por delante
 		.color     = { 1.0f, 0.95f, 0.85f },
@@ -277,7 +305,7 @@ void Game::render(luxel::Frame& frame, luxel::Size2D extent)
 	m_r3d.end();
 	commands.end_rendering();
 
-	// --- Pasada 2: HUD en píxeles, cargando lo dibujado ---
+	// --- Pasada 3: HUD en píxeles, cargando lo dibujado ---
 	if (!m_font) {
 		return;
 	}
@@ -285,7 +313,7 @@ void Game::render(luxel::Frame& frame, luxel::Size2D extent)
 	m_r2d.begin_ui(frame, width, height);
 
 	const std::string lines[] = {
-		"Iria 2.5D (G2)   A/D o flechas: correr   W/S: fondo / delante   espacio: saltar",
+		"Iria 2.5D (G3)   A/D o flechas: correr   W/S: fondo / delante   espacio: saltar",
 		std::format("Iria: {}  x = {:.1f}  z = {:.1f}  mirando a la {}", to_string(m_iria.state_label()),
 		            m_iria.x() * k_iria_scale, m_iria_z, m_iria.facing_left() ? "izquierda" : "derecha"),
 		std::format("Renderer3D: {} objetos, {} draws", m_r3d.last_object_count(), m_r3d.last_draw_count()),
