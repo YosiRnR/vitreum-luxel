@@ -8,19 +8,24 @@ project(luxel_3d LANGUAGES CXX)
 #
 # R5f-1: mallas (Vertex3D, MeshData, Mesh) y generadores.
 # R5f-2: Renderer3D con el material "Lit".
+# R5f-3: materiales (Lit y Unlit, color y textura) y orden de dibujo.
 add_library(luxel_3d STATIC
     "include/luxel/mesh.h"
     "src/mesh.cpp"
     "src/primitives.cpp"
     "include/luxel/renderer3d.h"
     "src/renderer3d.cpp"
+    "src/draw_order.h"
+    "src/draw_order.cpp"
 )
 
-# Shaders de Renderer3D, incrustados como cabeceras privadas (lit_vs_spv.h y
-# lit_ps_spv.h), igual que los del Renderer2D.
+# Shaders de Renderer3D, incrustados como cabeceras privadas (mesh_vs_spv.h,
+# lit_ps_spv.h...), igual que los del Renderer2D. El VS es común a los dos
+# materiales; cada tipo de material tiene su PS (y su pipeline).
 luxel_embed_shaders(luxel_3d
-    shaders/lit_vs.hlsl
+    shaders/mesh_vs.hlsl
     shaders/lit_ps.hlsl
+    shaders/unlit_ps.hlsl
 )
 
 target_include_directories(luxel_3d

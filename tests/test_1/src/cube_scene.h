@@ -7,10 +7,13 @@
 #include "fly_camera_controller.h"
 #include "keyboard_state.h"
 #include <cstdint>
+#include <vector>
 
 // Escena 3D de test_1 (R5d, luz en R5e; desde R5f-2 dibuja con Renderer3D de
-// luxel_3d): un suelo, un cubo que gira en el centro, una esfera y un anillo
-// de cubos y esferas de colores, con la cámara libre. Dos pasadas por frame:
+// luxel_3d y desde R5f-3 con materiales): un suelo de baldosas (textura sRGB
+// con Repeat), un cubo que gira en el centro, una esfera, un anillo de cubos y
+// esferas de colores y un "sol" Unlit en la dirección de la luz, con la
+// cámara libre. Dos pasadas por frame:
 //   1. 3D: limpia color y profundidad; Renderer3D.
 //   2. HUD: carga el color (LoadOp::Load), sin profundidad; Renderer2D.
 //
@@ -38,6 +41,15 @@ private:
 
 	luxel::Mesh m_cube;
 	luxel::Mesh m_sphere;
+
+	// Materiales (R5f-3): se crean una vez y se usan en cada frame.
+	luxel::Ref<luxel::Texture> m_tiles;              // tablero 2x2 sRGB del suelo
+	luxel::Ref<luxel::Sampler> m_nearest;            // baldosas con bordes nítidos
+	luxel::MaterialHandle m_floor_material;
+	luxel::MaterialHandle m_center_material;
+	luxel::MaterialHandle m_sphere_material;
+	luxel::MaterialHandle m_sun_material;            // Unlit: no le afecta la luz
+	std::vector<luxel::MaterialHandle> m_ring_materials;
 
 	luxel::Ref<luxel::Texture> m_depth;
 	luxel::Size2D m_depth_size{};

@@ -2,6 +2,8 @@
 
 #include <luxel/device.h>
 #include <luxel/mesh.h>
+#include <luxel/sampler.h>
+#include <luxel/texture.h>
 #include <luxel/math/matrix4.h>
 #include <luxel/math/vectors.h>
 #include <cstdint>
@@ -21,19 +23,53 @@ namespace luxel
 		math::Vector3f ambient{ 0.1f, 0.1f, 0.1f };
 	};
 
-	// Renderer 3D (R5f-2). Uso, dentro de un begin_rendering que lleve una
+	// Tipo de material = qué pipeline (qué pixel shader) lo dibuja.
+	//   Lit:   Lambert + ambiente con la luz del lote.
+	//   Unlit: el color tal cual, sin luz (cielo, marcadores, depuración...).
+	// Los dos son opacos (la transparencia necesita otro orden: más adelante).
+	enum class MaterialType : uint8_t { Lit, Unlit };
+
+	// Cómo se ve un objeto. El color final es textura(uv * uv_scale) * base_color.
+	//   base_color:   sRGB, como sale de un selector de color (el renderer lo
+	//                 pasa a lineal); el alfa no se usa todavía (opaco).
+	//   base_texture: nullptr = blanca 1x1 (solo cuenta base_color). Tiene que
+	//                 tener uso Sampled. Si guarda COLOR (un PNG), créala con un
+	//                 formato _SRGB: la GPU la pasa a lineal al muestrearla.
+	//   sampler:      nullptr = lineal con Repeat.
+	//   uv_scale:     multiplica la UV de la malla (con Repeat, (4, 4) repite la
+	//                 textura 4 veces en cada eje: un suelo de baldosas).
+	struct MaterialDescriptor
+	{
+		MaterialType type{ MaterialType::Lit };
+		math::Vector4f base_color{ 1.0f, 1.0f, 1.0f, 1.0f };
+		Texture* base_texture{ nullptr };
+		Sampler* sampler{ nullptr };
+		math::Vector2f uv_scale{ 1.0f, 1.0f };
+	};
+
+	// Un material del renderer, por número. Se copia y se compara como un
+	// entero; el material lo guarda el renderer (vive tanto como él).
+	// MaterialHandle{} es el material por defecto: Lit, blanco, sin textura.
+	struct MaterialHandle
+	{
+		uint32_t index{ 0 };
+		friend bool operator==(MaterialHandle, MaterialHandle) = default;
+	};
+
+	// Renderer 3D (R5f). Uso, dentro de un begin_rendering que lleve una
 	// textura de profundidad del formato con el que se creó el renderer:
 	//
+	//   const MaterialHandle red = r3d.create_material({ .base_color = { 0.9f, 0.2f, 0.2f, 1.0f } });
+	//   ...
 	//   r3d.begin(frame, camera.view_proj_matrix(), light);
-	//   r3d.submit(cube, model, { 0.9f, 0.2f, 0.2f, 1.0f });
-	//   r3d.end();   // sube los datos y dibuja
+	//   r3d.submit(cube, model, red);
+	//   r3d.end();   // ordena, sube los datos y dibuja
 	//
-	// En R5f-2 hay un solo material: opaco, con luz (Lambert + ambiente), de un
-	// color. En R5f-3 el color pasa a un material (tabla de materiales).
-	//
-	// Por frame se sube un bloque con view_proj y la luz; por objeto, un
-	// registro con su modelo, su matriz de normales (calculada aquí, en la CPU)
-	// y su color. Un draw_indexed por objeto: cada malla tiene sus buffers.
+	// Por lote se suben: un bloque con view_proj y la luz, la tabla entera de
+	// materiales y un registro por objeto (modelo, matriz de normales calculada
+	// aquí en la CPU y número de material). Un draw_indexed por objeto; en end()
+	// se ordenan por pipeline y malla (de forma estable) para cambiar de
+	// pipeline y de index buffer lo menos posible.
 	class Renderer3D
 	{
 	public:
@@ -45,47 +81,77 @@ namespace luxel
 		Renderer3D(const Renderer3D&) = delete;
 		Renderer3D& operator=(const Renderer3D&) = delete;
 
+		// Crea un material (se puede en cualquier momento, también con un lote
+		// abierto). invalid_argument si la textura no tiene uso Sampled o si ya
+		// hay k_max_materials. Guarda un Ref a la textura y al sampler.
+		MaterialHandle create_material(const MaterialDescriptor& desc);
+
+		uint32_t material_count() const noexcept { return static_cast<uint32_t>(m_materials.size()); }
+
 		// Abre un lote. logic_error si ya hay uno abierto.
 		void begin(Frame& frame, const math::Matrix4x4& view_proj, const DirectionalLight& light);
 
 		// Acumula un objeto. La malla tiene que seguir viva hasta end() (se
-		// guarda un puntero). base_color en sRGB, como sale de un selector de
-		// color (se pasa a lineal aquí); el alfa no se usa todavía (opaco).
-		// logic_error fuera de begin()/end().
-		void submit(const Mesh& mesh, const math::Matrix4x4& model, math::Vector4f base_color = { 1.0f, 1.0f, 1.0f, 1.0f });
+		// guarda un puntero). logic_error fuera de begin()/end();
+		// invalid_argument si el material no es de este renderer.
+		void submit(const Mesh& mesh, const math::Matrix4x4& model, MaterialHandle material = {});
 
-		// Sube los datos y graba los draws. El lote queda cerrado aunque algo
-		// lance. logic_error sin begin().
+		// Ordena, sube los datos y graba los draws. El lote queda cerrado
+		// aunque algo lance. logic_error sin begin().
 		void end();
 
 		// Del último end(), para el HUD y los tests.
 		uint32_t last_object_count() const noexcept { return m_last_object_count; }
 		uint32_t last_draw_count() const noexcept { return m_last_draw_count; }
+		uint32_t last_pipeline_bind_count() const noexcept { return m_last_pipeline_bind_count; }
 
 		// Cuántos ObjectRecord caben en una reserva del asignador por frame. Con
 		// más objetos, end() los sube en varios trozos (sigue siendo un draw
 		// por objeto).
 		static const uint32_t k_max_objects_per_allocation;
+		// Cuántos materiales caben (la tabla se sube entera en UNA reserva).
+		static const uint32_t k_max_materials;
 
 	private:
-		struct ObjectRecord;   // formato en GPU, definido en el .cpp (como QuadInstance)
+		// Formatos en GPU, definidos en el .cpp (como QuadInstance).
+		struct ObjectRecord;
+		struct MaterialRecord;
+
+		// Lo que el renderer guarda de cada material.
+		struct Material
+		{
+			MaterialType type;
+			Ref<Texture> texture;   // los Ref mantienen vivo lo que usa su registro
+			Ref<Sampler> sampler;
+		};
 
 		struct Submission
 		{
 			const Mesh* mesh;
-			uint32_t record;   // posición en m_records
+			MaterialType type;      // del material: decide el pipeline
 		};
+
+		GraphicsPipeline& pipeline_for(MaterialType type);
 
 		Ref<Device> m_device;                   // el device no muere antes que el renderer
 		Ref<GraphicsPipeline> m_lit_pipeline;
+		Ref<GraphicsPipeline> m_unlit_pipeline;
+		Ref<Texture> m_white_texture;
+		Ref<Sampler> m_default_sampler;
 
+		std::vector<Material> m_materials;
+		std::vector<MaterialRecord> m_material_records;   // paralelo a m_materials
+
+		// Del lote abierto; el registro i es el del envío i.
 		std::vector<ObjectRecord> m_records;
 		std::vector<Submission> m_submissions;
+		std::vector<ObjectRecord> m_sorted_records;       // m_records en el orden de dibujo
 
 		Frame* m_frame{ nullptr };              // != nullptr <=> hay un lote abierto
 		math::Matrix4x4 m_view_proj{};
 		DirectionalLight m_light{};
 		uint32_t m_last_object_count{ 0 };
 		uint32_t m_last_draw_count{ 0 };
+		uint32_t m_last_pipeline_bind_count{ 0 };
 	};
 }

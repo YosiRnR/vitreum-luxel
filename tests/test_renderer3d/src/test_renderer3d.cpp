@@ -1,4 +1,5 @@
 // Pruebas de la parte de CPU de luxel_3d (hito R5f), sin GPU:
+//   - order_draws (R5f-3): el orden de dibujo de Renderer3D.
 //   - make_cube y make_sphere: número de vértices e índices, normales de
 //     longitud 1 hacia fuera, UV en [0, 1], índices en rango y triángulos
 //     ANTIHORARIOS vistos desde fuera (el contrato de cara frontal de luxel).
@@ -7,11 +8,13 @@
 // test_deferred y se ve en test_1.
 
 #include <luxel/mesh.h>
+#include "draw_order.h"
 #include <cmath>
 #include <cstdint>
 #include <iostream>
 #include <numbers>
 #include <stdexcept>
+#include <vector>
 
 namespace
 {
@@ -206,6 +209,80 @@ static void test_sphere_triangles()
 	CHECK(st.volume < sphere_volume && st.volume > 0.95 * sphere_volume);   // positivo: todo hacia fuera
 }
 
+// ----------------------------------------------------------------------------
+// 5) order_draws (R5f-3): por pipeline, luego por malla, estable.
+// ----------------------------------------------------------------------------
+static void test_order_draws()
+{
+	using luxel::detail::DrawKey;
+	using luxel::detail::order_draws;
+	std::vector<uint32_t> order;
+
+	// Vacío: nada que ordenar.
+	order = { 7, 7 };
+	order_draws({}, order);
+	CHECK(order.empty());
+
+	// Ya en orden: se queda igual.
+	const DrawKey sorted[] = { { 0, 10 }, { 0, 10 }, { 0, 20 }, { 1, 10 } };
+	order_draws(sorted, order);
+	CHECK((order == std::vector<uint32_t>{ 0, 1, 2, 3 }));
+
+	// El ejemplo de draw_order.h (A = 10, B = 20).
+	const DrawKey example[] = { { 1, 10 }, { 0, 20 }, { 0, 10 }, { 1, 10 }, { 0, 20 } };
+	order_draws(example, order);
+	CHECK((order == std::vector<uint32_t>{ 2, 1, 4, 0, 3 }));
+
+	// El pipeline manda sobre la malla: (0, 99) va antes que (1, 1).
+	const DrawKey pipeline_first[] = { { 1, 1 }, { 0, 99 } };
+	order_draws(pipeline_first, order);
+	CHECK((order == std::vector<uint32_t>{ 1, 0 }));
+
+	// Todos iguales: el orden de envío intacto (estabilidad).
+	const DrawKey equal[] = { { 0, 5 }, { 0, 5 }, { 0, 5 }, { 0, 5 } };
+	order_draws(equal, order);
+	CHECK((order == std::vector<uint32_t>{ 0, 1, 2, 3 }));
+}
+
+// ----------------------------------------------------------------------------
+// 6) order_draws con muchos al azar: es una permutación, queda ordenado por
+//    (pipeline, malla) y, a igual clave, los índices crecen (estable).
+// ----------------------------------------------------------------------------
+static void test_order_draws_random()
+{
+	using luxel::detail::DrawKey;
+	std::vector<DrawKey> keys;
+	uint32_t seed = 12345;
+	auto next = [&seed] { seed = seed * 1664525u + 1013904223u; return seed >> 8; };
+	for (int i = 0; i < 20000; ++i) {
+		keys.push_back({ next() % 2, 1000 + next() % 7 });
+	}
+
+	std::vector<uint32_t> order;
+	luxel::detail::order_draws(keys, order);
+	if (order.size() != keys.size()) { CHECK(order.size() == keys.size()); return; }
+
+	std::vector<bool> seen(keys.size(), false);
+	bool permutation = true;
+	for (const uint32_t i : order) {
+		if (i >= keys.size() || seen[i]) { permutation = false; break; }
+		seen[i] = true;
+	}
+	CHECK(permutation);
+	if (!permutation) { return; }
+
+	bool in_order = true;
+	bool stable = true;
+	for (size_t i = 1; i < order.size(); ++i) {
+		const DrawKey& a = keys[order[i - 1]];
+		const DrawKey& b = keys[order[i]];
+		if (a.pipeline > b.pipeline || (a.pipeline == b.pipeline && a.mesh > b.mesh)) { in_order = false; }
+		if (a.pipeline == b.pipeline && a.mesh == b.mesh && order[i - 1] > order[i]) { stable = false; }
+	}
+	CHECK(in_order);
+	CHECK(stable);
+}
+
 int main()
 {
 	std::cout << std::unitbuf;
@@ -213,6 +290,8 @@ int main()
 	test_sphere_arguments();
 	test_sphere_vertices();
 	test_sphere_triangles();
+	test_order_draws();
+	test_order_draws_random();
 
 	if (g_failures == 0) {
 		std::cout << "TODO OK\n";

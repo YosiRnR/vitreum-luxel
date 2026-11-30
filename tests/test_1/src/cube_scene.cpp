@@ -1,5 +1,7 @@
 #include "cube_scene.h"
+#include <array>
 #include <cmath>
+#include <cstddef>
 #include <format>
 #include <numbers>
 #include <string>
@@ -19,7 +21,7 @@ namespace
 		return { reinterpret_cast<const char8_t*>(s.data()), s.size() };
 	}
 
-	// Colores del anillo, en sRGB (elegidos a ojo): Renderer3D los pasa a lineal.
+	// Colores del anillo, en sRGB (elegidos a ojo): create_material los pasa a lineal.
 	luxel::math::Vector4f ring_color(int i)
 	{
 		constexpr luxel::math::Vector4f k_colors[] = {
@@ -44,6 +46,44 @@ CubeScene::CubeScene(luxel::Device& device, luxel::Format color_format)
 	// Algo por encima y atrás, mirando un poco hacia abajo.
 	m_camera.set_position({ 0.0f, 2.0f, 7.0f });
 	m_camera.set_rotation({ -0.25f, 0.0f, 0.0f });
+
+	// Suelo: un tablero 2x2 (claro / oscuro) en sRGB, repetido con uv_scale y
+	// muestreado con Nearest para que las baldosas tengan los bordes nítidos.
+	// El formato _SRGB hace que la GPU pase cada muestra a lineal (el PS no
+	// necesita pow).
+	constexpr std::byte light{ 200 };
+	constexpr std::byte dark{ 90 };
+	constexpr std::byte opaque{ 255 };
+	const std::array<std::byte, 16> tiles{
+		light, light, light, opaque,   dark, dark, dark, opaque,
+		dark, dark, dark, opaque,      light, light, light, opaque,
+	};
+	m_tiles = device.create_texture({
+		.width        = 2,
+		.height       = 2,
+		.format       = luxel::Format::R8G8B8A8_SRGB,
+		.usage        = luxel::TextureUsage::Sampled,
+		.mip_levels   = 1,
+		.initial_data = tiles
+	});
+	m_nearest = device.create_sampler({
+		.mag_filter = luxel::SamplerFilter::Nearest,
+		.min_filter = luxel::SamplerFilter::Nearest
+	});
+	// El suelo mide 14 x 14 y la UV de cada cara va de 0 a 1: con 7
+	// repeticiones de un tablero de 2x2 salen baldosas de 1 x 1.
+	m_floor_material = m_r3d.create_material({
+		.base_color   = { 1.0f, 1.0f, 1.0f, 1.0f },
+		.base_texture = m_tiles.get(),
+		.sampler      = m_nearest.get(),
+		.uv_scale     = { 7.0f, 7.0f }
+	});
+	m_center_material = m_r3d.create_material({ .base_color = { 0.90f, 0.90f, 0.92f, 1.0f } });
+	m_sphere_material = m_r3d.create_material({ .base_color = { 0.95f, 0.95f, 0.95f, 1.0f } });
+	m_sun_material    = m_r3d.create_material({ .type = luxel::MaterialType::Unlit, .base_color = { 1.0f, 0.85f, 0.4f, 1.0f } });
+	for (int i = 0; i < k_ring_count; ++i) {
+		m_ring_materials.push_back(m_r3d.create_material({ .base_color = ring_color(i) }));
+	}
 }
 
 void CubeScene::update(float dt, const KeyboardState& keys)
@@ -118,21 +158,28 @@ void CubeScene::render(luxel::Frame& frame, luxel::Size2D extent, luxel::Rendere
 		.ambient   = { 0.12f, 0.13f, 0.16f }
 	});
 
+	// El "sol": una esfera Unlit en la dirección de la luz (lejos, por encima
+	// de todo). Sin luz no tiene cara en sombra: se ve como un disco plano.
+	// Se envía PRIMERO a propósito: end() la ordena detrás de los Lit.
+	const float light_length = std::sqrt(light.x * light.x + light.y * light.y + light.z * light.z);
+	const Vector3f sun_position{ light.x * 12.0f / light_length, light.y * 12.0f / light_length, light.z * 12.0f / light_length };
+	m_r3d.submit(m_sphere, Matrix4x4::translate(sun_position) * Matrix4x4::scale({ 1.2f, 1.2f, 1.2f }), m_sun_material);
+
 	// Suelo: un cubo aplastado. La escala va a la derecha (se aplica primero).
 	m_r3d.submit(m_cube, Matrix4x4::translate({ 0.0f, -1.1f, 0.0f }) * Matrix4x4::scale({ 14.0f, 0.2f, 14.0f }),
-	             { 0.55f, 0.55f, 0.58f, 1.0f });
+	             m_floor_material);
 
 	// El cubo del centro, girando; con N, estirado antes en X.
 	Matrix4x4 model = Matrix4x4::rotateY(m_spin) * Matrix4x4::rotateX(m_spin * 0.6f);
 	if (m_stretched) {
 		model = model * Matrix4x4::scale({ 2.0f, 1.0f, 1.0f });
 	}
-	m_r3d.submit(m_cube, model, { 0.90f, 0.90f, 0.92f, 1.0f });
+	m_r3d.submit(m_cube, model, m_center_material);
 
 	// Una esfera grande a la derecha: aquí las normales sí cambian dentro de
 	// cada triángulo (se interpolan entre vértices).
 	m_r3d.submit(m_sphere, Matrix4x4::translate({ 2.2f, 0.0f, 0.0f }) * Matrix4x4::scale({ 1.6f, 1.6f, 1.6f }),
-	             { 0.95f, 0.95f, 0.95f, 1.0f });
+	             m_sphere_material);
 
 	// El anillo: cubos y esferas alternos, girando despacio alrededor del centro.
 	for (int i = 0; i < k_ring_count; ++i)
@@ -140,7 +187,7 @@ void CubeScene::render(luxel::Frame& frame, luxel::Size2D extent, luxel::Rendere
 		const float angle = m_spin * 0.3f + 2.0f * std::numbers::pi_v<float> * static_cast<float>(i) / k_ring_count;
 		const Vector3f where{ k_ring_radius * std::cos(angle), -0.5f, k_ring_radius * std::sin(angle) };
 		const Matrix4x4 ring_model = Matrix4x4::translate(where) * Matrix4x4::rotateY(-angle) * Matrix4x4::scale({ 0.8f, 0.8f, 0.8f });
-		m_r3d.submit(i % 2 == 0 ? m_cube : m_sphere, ring_model, ring_color(i));
+		m_r3d.submit(i % 2 == 0 ? m_cube : m_sphere, ring_model, m_ring_materials[i]);
 	}
 
 	m_r3d.end();
@@ -160,7 +207,8 @@ void CubeScene::render(luxel::Frame& frame, luxel::Size2D extent, luxel::Rendere
 		"WASD: moverse   E/Q: subir/bajar   flechas: girar",
 		std::format("P: {} el giro   N: estirar en X ({})   L: girar la luz ({})",
 		            m_paused ? "reanudar" : "pausar", m_stretched ? "sí" : "no", m_light_spins ? "sí" : "no"),
-		std::format("Renderer3D: {} objetos, {} draws", m_r3d.last_object_count(), m_r3d.last_draw_count()),
+		std::format("Renderer3D: {} objetos, {} draws, {} cambios de pipeline, {} materiales",
+		            m_r3d.last_object_count(), m_r3d.last_draw_count(), m_r3d.last_pipeline_bind_count(), m_r3d.material_count()),
 		std::format("Cámara: ({:.2f}, {:.2f}, {:.2f})   guiñada {:.0f}º   cabeceo {:.0f}º",
 		            pos.x, pos.y, pos.z, rot.y * k_rad_to_deg, rot.x * k_rad_to_deg),
 	};

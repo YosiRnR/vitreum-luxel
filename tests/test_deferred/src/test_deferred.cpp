@@ -22,6 +22,7 @@
 #include <cstring>
 #include <vector>
 #include <span>
+#include <array>
 #include "shader_vs_spv.h"
 #include "shader_ps_spv.h"
 
@@ -1558,6 +1559,7 @@ static void test_two_passes_load(vitreum::Window& window)
 }
 static void test_mesh();   // caso 36, definido al final
 static void test_renderer3d(vitreum::Window& window);   // caso 37
+static void test_renderer3d_materials(vitreum::Window& window);   // caso 38
 
 int main()
 {
@@ -1614,6 +1616,7 @@ int main()
 
 	test_mesh();
 	test_renderer3d(window);
+	test_renderer3d_materials(window);
 
 	std::cout << (g_failures == 0 ? "\nTODO OK\n" : "\nHAY FALLOS\n");
 	return g_failures == 0 ? 0 : 1;
@@ -1697,18 +1700,115 @@ static void test_renderer3d(vitreum::Window& window)
 	r3d.end();
 	CHECK(r3d.last_object_count() == 0 && r3d.last_draw_count() == 0);
 
+	const luxel::MaterialHandle color = r3d.create_material({ .base_color = { 0.5f, 0.6f, 0.7f, 1.0f } });
 	// Muchos objetos, mallas alternas y un color cualquiera: dos trozos.
 	r3d.begin(*frame, luxel::math::Matrix4x4{}, {});
 	for (uint32_t i = 0; i < many; ++i) {
 		const auto model = luxel::math::Matrix4x4::translate({ 0.001f * static_cast<float>(i), 0.0f, 0.5f })
 		                 * luxel::math::Matrix4x4::scale({ 0.01f, 0.01f, 0.01f });
-		r3d.submit(i % 2 == 0 ? cube : sphere, model, { 0.5f, 0.6f, 0.7f, 1.0f });
+		r3d.submit(i % 2 == 0 ? cube : sphere, model, color);
 	}
 	r3d.end();
 	CHECK(r3d.last_object_count() == many);
 	CHECK(r3d.last_draw_count() == many);
+	CHECK(r3d.last_pipeline_bind_count() == 1);   // todo Lit
 
 	cmd.end_rendering();
 	rig.end(*frame);
+	CHECK(rig.run_frame());
+}
+
+// 38. Renderer3D con materiales (R5f-3): el material por defecto existe,
+//     create_material rechaza una textura sin Sampled (sin tocar la tabla),
+//     submit rechaza un handle que no es del renderer, y una escena con Lit y
+//     Unlit mezclados (y mallas alternas) se dibuja con UN cambio de pipeline
+//     por tipo gracias al orden de end(); sin avisos de validación.
+static void test_renderer3d_materials(vitreum::Window& window)
+{
+	std::cout << "[38] Renderer3D: materiales Lit/Unlit, textura sRGB y orden por pipeline\n";
+	FrameRig rig(window);
+	const auto extent = rig.swapchain->extent();
+	auto depth = rig.device->create_texture({
+		.width = extent.width, .height = extent.height,
+		.format = luxel::Format::D32_Float,
+		.usage = luxel::TextureUsage::DepthAttachment
+	});
+	luxel::Renderer3D r3d(*rig.device, rig.swapchain->color_format(), luxel::Format::D32_Float);
+	luxel::Mesh cube(*rig.device, luxel::make_cube());
+	luxel::Mesh sphere(*rig.device, luxel::make_sphere(0.5f, 8, 16));
+
+	auto expect_invalid_argument = [](auto&& f) {
+		try { f(); } catch (const std::invalid_argument&) { return true; }
+		return false;
+	};
+
+	CHECK(r3d.material_count() == 1);   // el de MaterialHandle{}
+	CHECK(luxel::Renderer3D::k_max_materials == luxel::k_frame_allocation_max_size / 32);
+
+	// Una textura de profundidad no se puede muestrear: rechazada, y la tabla
+	// no cambia.
+	CHECK(expect_invalid_argument([&] { r3d.create_material({ .base_texture = depth.get() }); }));
+	CHECK(r3d.material_count() == 1);
+
+	// Una textura sRGB de 2x2 (tablero) con un sampler Nearest.
+	const std::array<std::byte, 16> pixels{
+		std::byte{ 255 }, std::byte{ 255 }, std::byte{ 255 }, std::byte{ 255 },
+		std::byte{  40 }, std::byte{  40 }, std::byte{  40 }, std::byte{ 255 },
+		std::byte{  40 }, std::byte{  40 }, std::byte{  40 }, std::byte{ 255 },
+		std::byte{ 255 }, std::byte{ 255 }, std::byte{ 255 }, std::byte{ 255 },
+	};
+	auto checker = rig.device->create_texture({
+		.width = 2, .height = 2,
+		.format = luxel::Format::R8G8B8A8_SRGB,
+		.usage = luxel::TextureUsage::Sampled,
+		.mip_levels = 1,
+		.initial_data = pixels
+	});
+	auto nearest = rig.device->create_sampler({
+		.mag_filter = luxel::SamplerFilter::Nearest,
+		.min_filter = luxel::SamplerFilter::Nearest
+	});
+	const luxel::MaterialHandle lit = r3d.create_material({
+		.base_color = { 0.9f, 0.3f, 0.2f, 1.0f },
+		.base_texture = checker.get(),
+		.sampler = nearest.get(),
+		.uv_scale = { 4.0f, 4.0f }
+	});
+	const luxel::MaterialHandle unlit = r3d.create_material({
+		.type = luxel::MaterialType::Unlit,
+		.base_color = { 1.0f, 0.9f, 0.4f, 1.0f }
+	});
+	CHECK(lit.index == 1 && unlit.index == 2);
+	CHECK(r3d.material_count() == 3);
+
+	auto* frame = rig.begin();
+	CHECK(frame != nullptr);
+	if (frame == nullptr) { return; }
+	auto& cmd = frame->commands();
+	cmd.begin_rendering({ .clear = {}, .depth = depth.get() });
+
+	r3d.begin(*frame, luxel::math::Matrix4x4{}, {});
+	CHECK(expect_invalid_argument([&] { r3d.submit(cube, luxel::math::Matrix4x4{}, luxel::MaterialHandle{ 99 }); }));
+
+	// Lit, Unlit, Lit, Unlit... con mallas alternas cada dos: en el orden de
+	// envío serían 100 cambios de pipeline; ordenados, 2.
+	constexpr uint32_t count = 100;
+	for (uint32_t i = 0; i < count; ++i) {
+		const auto model = luxel::math::Matrix4x4::translate({ -0.9f + 0.018f * static_cast<float>(i), 0.0f, 0.5f })
+		                 * luxel::math::Matrix4x4::scale({ 0.015f, 0.015f, 0.015f });
+		r3d.submit((i / 2) % 2 == 0 ? cube : sphere, model, i % 2 == 0 ? lit : unlit);
+	}
+	r3d.end();
+	CHECK(r3d.last_object_count() == count);
+	CHECK(r3d.last_draw_count() == count);
+	CHECK(r3d.last_pipeline_bind_count() == 2);
+
+	cmd.end_rendering();
+	rig.end(*frame);
+	CHECK(rig.run_frame());
+
+	// La textura y el sampler pueden soltarse: el material guarda sus Ref.
+	checker = {};
+	nearest = {};
 	CHECK(rig.run_frame());
 }

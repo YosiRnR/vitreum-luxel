@@ -1,7 +1,10 @@
 #include <luxel/renderer3d.h>
 
-#include "lit_vs_spv.h"   // generadas al compilar por luxel_embed_shaders (luxel_3d/shaders)
+#include "draw_order.h"
+
+#include "mesh_vs_spv.h"   // generadas al compilar por luxel_embed_shaders (luxel_3d/shaders)
 #include "lit_ps_spv.h"
+#include "unlit_ps_spv.h"
 
 #include <algorithm>
 #include <array>
@@ -14,7 +17,7 @@ namespace luxel
 {
 	// ------------------------------------------------------------------------
 	// Formato en GPU. Si se cambia algo, cambiar también los offsets de
-	// shaders/lit_vs.hlsl y shaders/lit_ps.hlsl (los static_assert del
+	// shaders/mesh_vs.hlsl, lit_ps.hlsl y unlit_ps.hlsl (los static_assert del
 	// constructor vigilan el lado de C++).
 	// ------------------------------------------------------------------------
 
@@ -29,19 +32,21 @@ namespace luxel
 			std::array<float, 4>  ambient;       //  96: rgb lineal
 		};
 
-		// Iguales en el VS y el PS (las push constants son las mismas para las
-		// dos etapas). 20 bytes de 128.
+		// Iguales en todas las etapas y pipelines (las push constants son las
+		// mismas para el VS y el PS). 28 bytes de 128.
 		struct PushConstants
 		{
-			uint32_t frame_slot;      // hueco bindless del FrameData
+			uint32_t frame_slot;         // hueco bindless del FrameData
 			uint32_t frame_offset;
-			uint32_t objects_slot;    // hueco bindless del trozo de ObjectRecord de este objeto
-			uint32_t object_offset;   // byte donde empieza SU registro (no el del trozo)
-			uint32_t vertices_slot;   // hueco bindless del buffer de Vertex3D de su malla
+			uint32_t objects_slot;       // hueco bindless del trozo de ObjectRecord de este objeto
+			uint32_t object_offset;      // byte donde empieza SU registro (no el del trozo)
+			uint32_t vertices_slot;      // hueco bindless del buffer de Vertex3D de su malla
+			uint32_t materials_slot;     // hueco bindless de la tabla de MaterialRecord
+			uint32_t materials_offset;   // byte donde empieza la tabla (el material i está en + i * 32)
 		};
 
 		// Color elegido "a ojo" (sRGB) -> lineal, la misma aproximación que en
-		// R5e. Se hace aquí, una vez por objeto, y no en el PS, una vez por píxel.
+		// R5e. Se hace al crear el material, no en el PS una vez por píxel.
 		float srgb_to_linear(float c)
 		{
 			return std::pow(std::clamp(c, 0.0f, 1.0f), 2.2f);
@@ -51,6 +56,12 @@ namespace luxel
 		{
 			return { v.x, v.y, v.z, w };
 		}
+
+		// Número de pipeline para ordenar (DrawKey::pipeline).
+		uint32_t pipeline_number(MaterialType type)
+		{
+			return static_cast<uint32_t>(type);
+		}
 	}
 
 	// Uno por objeto (privado: el usuario solo ve submit).
@@ -58,11 +69,24 @@ namespace luxel
 	{
 		std::array<float, 16> model;           //   0: column-major
 		std::array<float, 16> normal_matrix;   //  64: inversa traspuesta de model (se usa su 3x3)
-		std::array<float, 4>  base_color;      // 128: rgba LINEAL
+		uint32_t material_index;               // 128: posición en la tabla de materiales
+		std::array<uint32_t, 3> padding;       // 132: hasta 144 (múltiplo de 16)
+	};
+
+	// Uno por material; la tabla entera se sube en cada lote.
+	struct Renderer3D::MaterialRecord
+	{
+		std::array<float, 4> base_color;       //  0: rgba LINEAL
+		std::array<float, 2> uv_scale;         // 16
+		uint32_t texture_index;                // 24: hueco bindless de la textura
+		uint32_t sampler_index;                // 28: hueco bindless del sampler
 	};
 
 	const uint32_t Renderer3D::k_max_objects_per_allocation =
 		static_cast<uint32_t>(k_frame_allocation_max_size / sizeof(Renderer3D::ObjectRecord));
+
+	const uint32_t Renderer3D::k_max_materials =
+		static_cast<uint32_t>(k_frame_allocation_max_size / sizeof(Renderer3D::MaterialRecord));
 
 	// ------------------------------------------------------------------------
 	// Construcción
@@ -71,20 +95,25 @@ namespace luxel
 	Renderer3D::Renderer3D(Device& device, Format color_format, Format depth_format)
 		: m_device(&device)
 	{
-		static_assert(sizeof(FrameData) == 112, "FrameData: ver lit_vs.hlsl / lit_ps.hlsl");
+		static_assert(sizeof(FrameData) == 112, "FrameData: ver los shaders de luxel_3d");
 		static_assert(offsetof(FrameData, light_dir) == 64);
 		static_assert(offsetof(FrameData, light_color) == 80);
 		static_assert(offsetof(FrameData, ambient) == 96);
-		static_assert(sizeof(ObjectRecord) == 144, "ObjectRecord: ver lit_vs.hlsl / lit_ps.hlsl");
+		static_assert(sizeof(ObjectRecord) == 144, "ObjectRecord: ver los shaders de luxel_3d");
 		static_assert(offsetof(ObjectRecord, normal_matrix) == 64);
-		static_assert(offsetof(ObjectRecord, base_color) == 128);
+		static_assert(offsetof(ObjectRecord, material_index) == 128);
 		static_assert(sizeof(ObjectRecord) % 16 == 0, "cada registro debe empezar alineado a 16");
-		static_assert(sizeof(PushConstants) == 20);
+		static_assert(sizeof(MaterialRecord) == 32, "MaterialRecord: ver los shaders de luxel_3d");
+		static_assert(offsetof(MaterialRecord, uv_scale) == 16);
+		static_assert(offsetof(MaterialRecord, texture_index) == 24);
+		static_assert(offsetof(MaterialRecord, sampler_index) == 28);
+		static_assert(sizeof(PushConstants) == 28);
 
-		// Opaco, sin blending; cara de atrás fuera (las mallas de luxel_3d son
-		// antihorarias vistas desde fuera); profundidad con Less.
-		m_lit_pipeline = device.create_graphics_pipeline({
-			.vs_byte_code  = lit_vs_spv,
+		// Opacos, sin blending; cara de atrás fuera (las mallas de luxel_3d son
+		// antihorarias vistas desde fuera); profundidad con Less. Los dos
+		// pipelines comparten el VS: solo cambia cómo se colorea el píxel.
+		GraphicsPipelineDescriptor pipeline_desc{
+			.vs_byte_code  = mesh_vs_spv,
 			.ps_byte_code  = lit_ps_spv,
 			.format        = color_format,
 			.cull_mode     = CullMode::Back,
@@ -92,14 +121,79 @@ namespace luxel
 			.depth_test    = true,
 			.depth_write   = true,
 			.depth_compare = CompareOp::Less
+		};
+		m_lit_pipeline = device.create_graphics_pipeline(pipeline_desc);
+		pipeline_desc.ps_byte_code = unlit_ps_spv;
+		m_unlit_pipeline = device.create_graphics_pipeline(pipeline_desc);
+
+		// Textura blanca 1x1 (para los materiales sin textura: textura * color
+		// = color) y sampler por defecto: lineal con Repeat (en 3D la UV suele
+		// pasar de 1 a propósito, como en un suelo de baldosas).
+		constexpr std::array<std::byte, 4> white_pixel{
+			std::byte{ 0xFF }, std::byte{ 0xFF }, std::byte{ 0xFF }, std::byte{ 0xFF }
+		};
+		m_white_texture = device.create_texture({
+			.width        = 1,
+			.height       = 1,
+			.format       = Format::R8G8B8A8_UNorm,
+			.usage        = TextureUsage::Sampled,
+			.mip_levels   = 1,
+			.initial_data = white_pixel
 		});
+		m_default_sampler = device.create_sampler({});   // los valores por defecto: Linear + Repeat
+
+		// El material 0 = MaterialHandle{}: Lit, blanco.
+		create_material({});
 
 		m_records.reserve(256);
 		m_submissions.reserve(256);
 	}
 
-	// Aquí y no en la cabecera: destruir m_records necesita ObjectRecord completo.
+	// Aquí y no en la cabecera: destruir los vectores necesita los registros completos.
 	Renderer3D::~Renderer3D() = default;
+
+	GraphicsPipeline& Renderer3D::pipeline_for(MaterialType type)
+	{
+		switch (type)
+		{
+		case MaterialType::Lit:   return *m_lit_pipeline;
+		case MaterialType::Unlit: return *m_unlit_pipeline;
+		}
+		throw std::logic_error("Renderer3D: MaterialType desconocido");
+	}
+
+	// ------------------------------------------------------------------------
+	// Materiales
+	// ------------------------------------------------------------------------
+
+	MaterialHandle Renderer3D::create_material(const MaterialDescriptor& desc)
+	{
+		if (m_materials.size() >= k_max_materials) {
+			throw std::invalid_argument("Renderer3D::create_material: no caben más materiales");
+		}
+		if (desc.type != MaterialType::Lit && desc.type != MaterialType::Unlit) {
+			throw std::invalid_argument("Renderer3D::create_material: MaterialType desconocido");
+		}
+		// Una textura sin Sampled no tiene hueco bindless (bindless_index() == 0).
+		if (desc.base_texture != nullptr && !has_flag(desc.base_texture->usage(), TextureUsage::Sampled)) {
+			throw std::invalid_argument("Renderer3D::create_material: la textura necesita uso Sampled");
+		}
+
+		Texture& texture = desc.base_texture ? *desc.base_texture : *m_white_texture;
+		Sampler& sampler = desc.sampler ? *desc.sampler : *m_default_sampler;
+
+		// Validado todo: a partir de aquí solo puede fallar la memoria, y los dos
+		// vectores siguen paralelos.
+		m_material_records.push_back(MaterialRecord{
+			.base_color    = { srgb_to_linear(desc.base_color.x), srgb_to_linear(desc.base_color.y),
+			                   srgb_to_linear(desc.base_color.z), desc.base_color.w },
+			.uv_scale      = { desc.uv_scale.x, desc.uv_scale.y },
+			.texture_index = texture.bindless_index(),
+			.sampler_index = sampler.bindless_index()
+		});
+		m_materials.push_back(Material{ desc.type, Ref<Texture>(&texture), Ref<Sampler>(&sampler) });
+		return MaterialHandle{ static_cast<uint32_t>(m_materials.size() - 1) };
+	}
 
 	// ------------------------------------------------------------------------
 	// Lote
@@ -117,21 +211,24 @@ namespace luxel
 		m_submissions.clear();
 	}
 
-	void Renderer3D::submit(const Mesh& mesh, const math::Matrix4x4& model, math::Vector4f base_color)
+	void Renderer3D::submit(const Mesh& mesh, const math::Matrix4x4& model, MaterialHandle material)
 	{
 		if (m_frame == nullptr) {
 			throw std::logic_error("Renderer3D::submit: fuera de begin()/end()");
+		}
+		if (material.index >= m_materials.size()) {
+			throw std::invalid_argument("Renderer3D::submit: el material no es de este renderer");
 		}
 
 		// La matriz de normales se calcula aquí (CPU, una vez por objeto) en vez
 		// de en el VS (GPU, una vez por vértice): invertir una 4x4 no es barato.
 		m_records.push_back(ObjectRecord{
-			.model         = model.m,
-			.normal_matrix = model.Inverted().Transposed().m,
-			.base_color    = { srgb_to_linear(base_color.x), srgb_to_linear(base_color.y),
-			                   srgb_to_linear(base_color.z), base_color.w }
+			.model          = model.m,
+			.normal_matrix  = model.Inverted().Transposed().m,
+			.material_index = material.index,
+			.padding        = {}
 		});
-		m_submissions.push_back({ &mesh, static_cast<uint32_t>(m_records.size() - 1) });
+		m_submissions.push_back({ &mesh, m_materials[material.index].type });
 	}
 
 	void Renderer3D::end()
@@ -146,11 +243,30 @@ namespace luxel
 		const auto object_count = static_cast<uint32_t>(m_submissions.size());
 		m_last_object_count = object_count;
 		m_last_draw_count = 0;
+		m_last_pipeline_bind_count = 0;
 		if (object_count == 0) {
 			return;
 		}
 
-		// 1) Los datos del lote, una vez.
+		// 1) Orden de dibujo: por pipeline y malla (estable). Los registros se
+		//    copian en ese orden, así el registro i de un trozo es el del draw i.
+		std::vector<detail::DrawKey> keys;
+		keys.reserve(object_count);
+		for (const Submission& sub : m_submissions) {
+			keys.push_back({ pipeline_number(sub.type), reinterpret_cast<std::uintptr_t>(sub.mesh) });
+		}
+		std::vector<uint32_t> order;
+		detail::order_draws(keys, order);
+		if (order.size() != object_count) {
+			throw std::logic_error("Renderer3D::end: order_draws no ha devuelto un índice por envío");
+		}
+		m_sorted_records.clear();
+		m_sorted_records.reserve(object_count);
+		for (const uint32_t i : order) {
+			m_sorted_records.push_back(m_records[i]);
+		}
+
+		// 2) Los datos del lote, una vez: luz y cámara, y la tabla de materiales.
 		const float light_length = m_light.direction.length();
 		const math::Vector3f light_dir = light_length > 0.0f ? m_light.direction * (1.0f / light_length) : math::Vector3f{};
 		const FrameData frame_data{
@@ -160,15 +276,16 @@ namespace luxel
 			.ambient     = to_array(m_light.ambient)
 		};
 		const BufferAllocation frame_allocation = frame.allocate(std::as_bytes(std::span(&frame_data, 1)));
+		const BufferAllocation materials_allocation =
+			frame.allocate(std::as_bytes(std::span<const MaterialRecord>(m_material_records)));
 
-		CommandList& commands = frame.commands();
-		commands.bind_pipeline(*m_lit_pipeline);
-
-		// 2) Los registros, en trozos de como mucho k_max_objects_per_allocation
+		// 3) Los registros, en trozos de como mucho k_max_objects_per_allocation
 		//    (una reserva del asignador por frame es de 1 MB como mucho). Con
 		//    menos de ~7.000 objetos el bucle de fuera da una sola vuelta.
-		const std::span<const ObjectRecord> records = m_records;
-		const Mesh* bound_mesh = nullptr;   // para no reenlazar el index buffer si se repite la malla
+		CommandList& commands = frame.commands();
+		const std::span<const ObjectRecord> records = m_sorted_records;
+		const Mesh* bound_mesh = nullptr;                  // no reenlazar el index buffer si se repite la malla
+		const GraphicsPipeline* bound_pipeline = nullptr;  // ni el pipeline si se repite el tipo
 		for (uint32_t first = 0; first < object_count; first += k_max_objects_per_allocation)
 		{
 			const uint32_t count = std::min(k_max_objects_per_allocation, object_count - first);
@@ -176,22 +293,27 @@ namespace luxel
 
 			for (uint32_t i = first; i < first + count; ++i)
 			{
-				const Submission& sub = m_submissions[i];
-				// En R5f-2 sub.record == i (sin ordenar); R5f-3 ordenará las
-				// submissions y entonces el registro i del trozo será el suyo.
-				const uint32_t index_in_chunk = sub.record - first;
+				const Submission& sub = m_submissions[order[i]];
 
+				GraphicsPipeline& pipeline = pipeline_for(sub.type);
+				if (&pipeline != bound_pipeline) {
+					commands.bind_pipeline(pipeline);
+					bound_pipeline = &pipeline;
+					++m_last_pipeline_bind_count;
+				}
 				if (sub.mesh != bound_mesh) {
 					commands.bind_index_buffer(sub.mesh->indices(), IndexType::Uint32);
 					bound_mesh = sub.mesh;
 				}
 
 				const PushConstants push_constants{
-					.frame_slot    = frame_allocation.slot_index,
-					.frame_offset  = frame_allocation.offset,
-					.objects_slot  = chunk.slot_index,
-					.object_offset = chunk.offset + index_in_chunk * static_cast<uint32_t>(sizeof(ObjectRecord)),
-					.vertices_slot = sub.mesh->vertices().bindless_index()
+					.frame_slot       = frame_allocation.slot_index,
+					.frame_offset     = frame_allocation.offset,
+					.objects_slot     = chunk.slot_index,
+					.object_offset    = chunk.offset + (i - first) * static_cast<uint32_t>(sizeof(ObjectRecord)),
+					.vertices_slot    = sub.mesh->vertices().bindless_index(),
+					.materials_slot   = materials_allocation.slot_index,
+					.materials_offset = materials_allocation.offset
 				};
 				commands.bind_constants(std::as_bytes(std::span(&push_constants, 1)));
 				commands.draw_indexed(sub.mesh->index_count());

@@ -1,7 +1,7 @@
-// Pixel shader del material "Lit" de Renderer3D (R5f-2): Lambert + ambiente
-// con una luz direccional, como el cubo de R5e.
+// Pixel shader del material "Lit" de Renderer3D: Lambert + ambiente con una
+// luz direccional (R5f-2), con el color del material y su textura (R5f-3).
 
-// Igual que en lit_vs.hlsl.
+// Igual que en mesh_vs.hlsl.
 struct PushConstants
 {
     uint frame_slot;
@@ -9,6 +9,8 @@ struct PushConstants
     uint objects_slot;
     uint object_offset;
     uint vertices_slot;
+    uint materials_slot;
+    uint materials_offset;
 };
 
 [[vk::push_constant]]
@@ -17,31 +19,50 @@ PushConstants push_constants;
 [[vk::binding(0, 0)]]
 ByteAddressBuffer bindless_buffers[];
 
+[[vk::binding(1, 0)]]
+SamplerState bindless_samplers[];
+
+[[vk::binding(2, 0)]]
+Texture2D<float4> bindless_textures[];
+
 // FrameData (renderer3d.cpp).
 static const uint k_frame_light_dir   = 64;   // float3: HACIA la luz, normalizada
 static const uint k_frame_light_color = 80;   // float3: lineal
 static const uint k_frame_ambient     = 96;   // float3: lineal
 
 // ObjectRecord (renderer3d.cpp).
-static const uint k_object_base_color = 128;  // float4: YA en lineal (lo pasa submit)
+static const uint k_object_material_index = 128;
+
+// MaterialRecord (renderer3d.cpp): 32 bytes.
+static const uint k_material_size          = 32;
+static const uint k_material_base_color    = 0;    // float4: YA en lineal
+static const uint k_material_texture_index = 24;   // uint: hueco bindless
+static const uint k_material_sampler_index = 28;   // uint: hueco bindless
 
 struct PSInput
 {
     float4 position : SV_Position;
     float3 normal   : NORMAL;
-    float2 uv       : TEXCOORD0;
+    float2 uv       : TEXCOORD0;   // ya escalada por el uv_scale del material
 };
 
 float4 ps_main(PSInput input) : SV_Target
 {
-    ByteAddressBuffer frame   = bindless_buffers[push_constants.frame_slot];
-    ByteAddressBuffer objects = bindless_buffers[push_constants.objects_slot];
-    
-    const float4 base_color = asfloat(objects.Load4(push_constants.object_offset + k_object_base_color));
-    
-    const float3 light_dir = asfloat(frame.Load3(push_constants.frame_offset + k_frame_light_dir));
+    ByteAddressBuffer frame     = bindless_buffers[push_constants.frame_slot];
+    ByteAddressBuffer objects   = bindless_buffers[push_constants.objects_slot];
+    ByteAddressBuffer materials = bindless_buffers[push_constants.materials_slot];
+
+    // El material de este objeto (el mismo en todo el draw: no hace falta
+    // NonUniformResourceIndex, a diferencia del Renderer2D).
+    const uint material_index  = objects.Load(push_constants.object_offset + k_object_material_index);
+    const uint material_offset = push_constants.materials_offset + material_index * k_material_size;
+    const float4 base_color    = asfloat(materials.Load4(material_offset + k_material_base_color));
+    const uint texture_index   = materials.Load(material_offset + k_material_texture_index);
+    const uint sampler_index   = materials.Load(material_offset + k_material_sampler_index);
+
+    const float3 light_dir   = asfloat(frame.Load3(push_constants.frame_offset + k_frame_light_dir));
     const float3 light_color = asfloat(frame.Load3(push_constants.frame_offset + k_frame_light_color));
-    const float3 ambient = asfloat(frame.Load3(push_constants.frame_offset + k_frame_ambient));
+    const float3 ambient     = asfloat(frame.Load3(push_constants.frame_offset + k_frame_ambient));
 
     // Hay que normalizar: la interpolación acorta la normal y la escala la
     // estira o la encoge (el suelo, aplastado a 0,2 en Y, la recibe de largo 5
@@ -49,7 +70,12 @@ float4 ps_main(PSInput input) : SV_Target
     const float ndotl = max(dot(normalize(input.normal), light_dir), 0.0);
     const float3 lighting = ambient + light_color * ndotl;
 
-    // base_color ya llega en LINEAL (submit lo convierte en la CPU, una vez por
-    // objeto): aquí no hay pow.
-    return float4((float3)base_color * lighting, base_color.a);
+    // Albedo = textura * color del material. Sin pow: una textura _SRGB ya
+    // llega en lineal (la GPU la convierte al muestrear, antes de filtrar) y
+    // la blanca por defecto vale 1 en los dos espacios.
+    Texture2D<float4> tex = bindless_textures[texture_index];
+    SamplerState smp = bindless_samplers[sampler_index];
+    const float4 albedo = tex.Sample(smp, input.uv) * base_color;
+    
+    return float4(albedo.rgb * lighting, albedo.a);
 }
