@@ -1,5 +1,7 @@
 #include "obj_reader.h"
 
+#include <luxel/math/vectors.h>
+#include <cmath>
 #include <cstdint>
 #include <functional>
 #include <limits>
@@ -11,9 +13,9 @@
 // Paso 2 del lector de OBJ: ObjData (en crudo) -> MeshData.
 //
 //   M2: resolver índices, juntar esquinas repetidas, abanico y V volteada.
-//   M3 (pendiente): normales que faltan.
+//   M3: normales que faltan, suavizadas por posición y ponderadas por área.
 //
-// Probado en tests/test_renderer3d (casos 9 a 12).
+// Probado en tests/test_renderer3d (casos 9 a 18).
 
 namespace luxel::detail
 {
@@ -91,6 +93,11 @@ namespace luxel::detail
 		// solo reserva memoria en las primeras caras).
 		std::vector<uint32_t> face_indices;
 
+		// Paralelos a mesh.vertices (para el M3): si el vértice vino sin "vn"
+		// y de qué posición del fichero sale.
+		std::vector<uint8_t> needs_normal;
+		std::vector<uint32_t> pos_indices;
+
 		for (const auto& face : obj.faces)
 		{
 			face_indices.clear();
@@ -107,7 +114,7 @@ namespace luxel::detail
 				
 				// Nuevo: su índice es el tamaño de vertices ANTES del push_back.
 				// UV con v' = 1 - v (en OBJ la V crece hacia arriba; en luxel la
-				// (0,0) es la esquina de arriba, R1c). Sin normal, (0, 0, 0) (M3).
+				// (0,0) es la esquina de arriba, R1c). Sin normal, se calcula al final (M3).
 				const auto [it, inserted] = cache.try_emplace(key, static_cast<uint32_t>(mesh.vertices.size()));
 				if (inserted)
 				{
@@ -133,6 +140,9 @@ namespace luxel::detail
 						v.normal[2] = n[2];
 					}
 
+					pos_indices.push_back(key.pos);
+					needs_normal.push_back(key.normal == kMissingIndex ? 1 : 0);
+
 					mesh.vertices.push_back(v);
 				}
 
@@ -147,6 +157,78 @@ namespace luxel::detail
 				mesh.indices.push_back(face_indices[i]);
 				mesh.indices.push_back(face_indices[i + 1]);
 			}
+		}
+
+		// M3: normales de los vértices que vinieron sin "vn".
+		//   - Se suman POR POSICIÓN, no por vértice: en una costura de la UV la
+		//     misma posición da dos vértices, y sumando por vértice cada lado se
+		//     quedaría con sus triángulos y se vería una línea en la luz.
+		//   - Cada triángulo suma (b - a) x (c - a) SIN normalizar: su longitud
+		//     es el doble de su área, así que pondera por área (cómo esté
+		//     triangulada una zona plana no cambia lo que pesa).
+		//   - Los triángulos cuyos vértices traen todos "vn" no suman: una
+		//     normal del fichero no se mezcla con las calculadas.
+		//   - Al normalizar no se usa Vector3f::normalized(): su umbral es
+		//     absoluto (1e-6) y un modelo diminuto pero válido caería en él.
+		//     Solo una suma exactamente nula usa la normal de repuesto (0, 1, 0).
+
+		std::vector<luxel::math::Vector3f> pos_normals(obj.positions.size());
+
+		for (size_t i = 0; i + 2 < mesh.indices.size(); i += 3)
+		{
+			uint32_t a = mesh.indices[i + 0];
+			uint32_t b = mesh.indices[i + 1];
+			uint32_t c = mesh.indices[i + 2];
+
+			if (!needs_normal[a] && !needs_normal[b] && !needs_normal[c]) {
+				continue;
+			}
+
+			const auto& pos_a = mesh.vertices[a].position;
+			const auto& pos_b = mesh.vertices[b].position;
+			const auto& pos_c = mesh.vertices[c].position;
+
+			const luxel::math::Vector3f vec_a{ pos_a[0], pos_a[1], pos_a[2] };
+			const luxel::math::Vector3f vec_b{ pos_b[0], pos_b[1], pos_b[2] };
+			const luxel::math::Vector3f vec_c{ pos_c[0], pos_c[1], pos_c[2] };
+
+			const luxel::math::Vector3f face_normal = cross(vec_b - vec_a, vec_c - vec_a);
+
+			auto add_to_pos_normal = [&](uint32_t vertex_idx)
+				{
+					if (needs_normal[vertex_idx]) {
+						pos_normals[pos_indices[vertex_idx]] += face_normal;
+					}
+				};
+
+			add_to_pos_normal(a);
+			add_to_pos_normal(b);
+			add_to_pos_normal(c);
+		}
+
+		// Normalizar
+		for (auto& pn : pos_normals)
+		{
+			const float len_sq = pn.lengthSquared();
+
+			if (len_sq > 0.0f) {
+				pn *= (1.0f / std::sqrt(len_sq));
+			}
+			else {
+				pn = luxel::math::Vector3f{ 0.0f, 1.0f, 0.0f };
+			}
+		}
+
+		for (size_t i = 0; i < mesh.vertices.size(); ++i)
+		{
+			if (!needs_normal[i]) {
+				continue;
+			}
+
+			const auto& n = pos_normals[pos_indices[i]];
+			mesh.vertices[i].normal[0] = n.x;
+			mesh.vertices[i].normal[1] = n.y;
+			mesh.vertices[i].normal[2] = n.z;
 		}
 
 		return mesh;

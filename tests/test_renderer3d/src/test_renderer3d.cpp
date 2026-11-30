@@ -517,6 +517,152 @@ static void test_obj_range_errors()
 	expect_obj_error(parse, "v 0 0 0\nv 0 0 0\nf -1 -2 -3\nv 0 0 0\n", 3, "fuera de rango (hay 2 posiciones)", __LINE__);
 }
 
+// Casos 13 a 18: normales que faltan (M3).
+
+static bool near_normal(const luxel::Vertex3D& v, double x, double y, double z, double eps = 1e-5)
+{
+	return near(v.normal[0], x, eps) && near(v.normal[1], y, eps) && near(v.normal[2], z, eps);
+}
+
+// Octaedro sin "vn": 6 posiciones en los ejes a distancia r del centro y 8
+// triángulos antihorarios vistos desde fuera.
+static std::string octahedron_obj(const std::string& r)
+{
+	std::string text = "v " + r + " 0 0\nv -" + r + " 0 0\nv 0 " + r + " 0\nv 0 -" + r + " 0\nv 0 0 " + r + "\nv 0 0 -" + r + "\n";
+	for (int sx = -1; sx <= 1; sx += 2) {
+		for (int sy = -1; sy <= 1; sy += 2) {
+			for (int sz = -1; sz <= 1; sz += 2) {
+				const int x = sx > 0 ? 1 : 2, y = sy > 0 ? 3 : 4, z = sz > 0 ? 5 : 6;
+				// (x, y, z) es antihorario visto desde fuera si sx·sy·sz > 0.
+				text += sx * sy * sz > 0 ? "f " + std::to_string(x) + " " + std::to_string(y) + " " + std::to_string(z) + "\n"
+				                         : "f " + std::to_string(x) + " " + std::to_string(z) + " " + std::to_string(y) + "\n";
+			}
+		}
+	}
+	return text;
+}
+
+// 13) Octaedro sin "vn": 6 posiciones en los ejes y 8 triángulos iguales. Cada
+//     vértice toca 4 triángulos simétricos, así que su normal suavizada es
+//     justo su eje (la dirección desde el centro).
+static void test_obj_smooth_octahedron()
+{
+	std::cout << "[13] parse_obj: normales suavizadas (octaedro)\n";
+	const luxel::MeshData m = luxel::parse_obj(octahedron_obj("1"));
+	CHECK(m.vertices.size() == 6); // sin vn, las esquinas de la misma posición comparten vértice
+	CHECK(m.indices.size() == 24);
+	const MeshStats s = check_mesh(m, __LINE__);
+	CHECK(near(s.area, 4.0 * std::sqrt(3.0), 1e-4));
+	CHECK(near(s.volume, 4.0 / 3.0, 1e-5));
+
+	bool along_axis = true;
+	for (const auto& v : m.vertices) {
+		if (!near_normal(v, v.position[0], v.position[1], v.position[2])) { along_axis = false; }
+	}
+	CHECK(along_axis);
+}
+
+// 14) Ponderar por área: el vértice del origen toca un triángulo grande que
+//     mira a +Z (producto vectorial (0, 0, 16)) y uno pequeño que mira a +X
+//     ((1, 0, 0)). Su normal es (1, 0, 16) normalizada, NO (1, 0, 1)
+//     normalizada, que sería la media sin ponderar.
+static void test_obj_smooth_area_weighted()
+{
+	std::cout << "[14] parse_obj: normales ponderadas por area\n";
+	const luxel::MeshData m = luxel::parse_obj(
+		"v 0 0 0\nv 4 0 0\nv 0 4 0\nv 0 1 0\nv 0 0 1\n"
+		"f 1 2 3\n"
+		"f 1 4 5\n");
+	CHECK(m.vertices.size() == 5);
+	if (m.vertices.size() != 5) { return; }
+	const double len = std::sqrt(257.0);
+	CHECK(near_normal(m.vertices[0], 1.0 / len, 0.0, 16.0 / len));
+	CHECK(near_normal(m.vertices[1], 0.0, 0.0, 1.0)); // solo en el grande
+	CHECK(near_normal(m.vertices[3], 1.0, 0.0, 0.0)); // solo en el pequeño
+}
+
+// 15) Mezcla: la cara con "vn" conserva la normal del fichero tal cual
+//     (aunque no sea la geométrica) y la que no trae se calcula.
+static void test_obj_smooth_mixed()
+{
+	std::cout << "[15] parse_obj: con y sin vn en el mismo fichero\n";
+	const luxel::MeshData m = luxel::parse_obj(
+		"v 0 0 0\nv 1 0 0\nv 0 1 0\nv 0 0 5\nv 1 0 5\nv 0 1 5\n"
+		"vn 1 0 0\n"
+		"f 1//1 2//1 3//1\n"   // geométricamente mira a +Z, pero el fichero dice +X
+		"f 4 6 5\n");          // mira a -Z
+	CHECK(m.vertices.size() == 6);
+	if (m.vertices.size() != 6) { return; }
+	bool kept = true, computed = true;
+	for (int i = 0; i < 3; ++i) {
+		if (!near_normal(m.vertices[i], 1.0, 0.0, 0.0)) { kept = false; }
+		if (!near_normal(m.vertices[3 + i], 0.0, 0.0, -1.0)) { computed = false; }
+	}
+	CHECK(kept);
+	CHECK(computed);
+}
+
+// 16) Triángulo degenerado (los 3 puntos en línea): el producto vectorial
+//     es (0, 0, 0) y normalizarlo dividiría entre 0. La normal que salga es
+//     cosa tuya, pero tiene que ser un número y de longitud 1 (nada de NaN).
+static void test_obj_smooth_degenerate()
+{
+	std::cout << "[16] parse_obj: triangulo degenerado sin vn\n";
+	const luxel::MeshData m = luxel::parse_obj("v 0 0 0\nv 1 0 0\nv 2 0 0\nf 1 2 3\n");
+	CHECK(m.vertices.size() == 3);
+	bool finite_unit = true;
+	for (const auto& v : m.vertices) {
+		const V3 n = nrm(v);
+		if (!std::isfinite(n.x) || !std::isfinite(n.y) || !std::isfinite(n.z) || !near(length(n), 1.0, 1e-5)) {
+			finite_unit = false;
+		}
+	}
+	CHECK(finite_unit);
+}
+
+// 17) Costura de UV sin "vn": dos triángulos que comparten la arista de las
+//     posiciones 1 y 3, cada uno con su UV. Esas posiciones dan DOS vértices
+//     cada una (otra UV = otra clave), pero la normal sale de la POSICIÓN:
+//     los dos lados de la costura deben quedar iguales, (1, 0, 1) normalizada
+//     (+Z del primero y +X del segundo, de la misma área). Sumando por
+//     vértice, cada lado se quedaría solo con la normal de su triángulo.
+static void test_obj_smooth_uv_seam()
+{
+	std::cout << "[17] parse_obj: costura de UV sin vn\n";
+	const luxel::MeshData m = luxel::parse_obj(
+		"v 0 0 0\nv 1 0 0\nv 0 1 0\nv 0 0 1\n"
+		"vt 0 0\nvt 1 1\n"
+		"f 1/1 2/1 3/1\n"    // mira a +Z
+		"f 1/2 3/2 4/2\n");  // mira a +X
+	// Vértices: 0 = 1/1, 1 = 2/1, 2 = 3/1, 3 = 1/2, 4 = 3/2, 5 = 4/2.
+	CHECK(m.vertices.size() == 6);
+	if (m.vertices.size() != 6) { return; }
+	const double h = 1.0 / std::sqrt(2.0);
+	CHECK(near_normal(m.vertices[0], h, 0.0, h));
+	CHECK(near_normal(m.vertices[3], h, 0.0, h));
+	CHECK(near_normal(m.vertices[2], h, 0.0, h));
+	CHECK(near_normal(m.vertices[4], h, 0.0, h));
+	CHECK(near_normal(m.vertices[1], 0.0, 0.0, 1.0)); // posición 2: solo el primero
+	CHECK(near_normal(m.vertices[5], 1.0, 0.0, 0.0)); // posición 4: solo el segundo
+}
+
+// 18) Un modelo diminuto (el octaedro a escala 0,0001, como un modelo en
+//     milímetros escalado a metros) es igual de válido: sus productos
+//     vectoriales miden ~1e-8, por debajo del umbral absoluto de
+//     Vector3f::normalized(), y no deben acabar en la normal de repuesto.
+static void test_obj_smooth_tiny()
+{
+	std::cout << "[18] parse_obj: modelo diminuto sin vn\n";
+	const luxel::MeshData m = luxel::parse_obj(octahedron_obj("0.0001"));
+	CHECK(m.vertices.size() == 6);
+	bool along_axis = true;
+	for (const auto& v : m.vertices) {
+		const double s = 1.0 / 0.0001;
+		if (!near_normal(v, v.position[0] * s, v.position[1] * s, v.position[2] * s, 1e-4)) { along_axis = false; }
+	}
+	CHECK(along_axis);
+}
+
 int main()
 {
 	std::cout << std::unitbuf;
@@ -532,6 +678,12 @@ int main()
 	test_obj_uv_and_fan();
 	test_obj_dedup();
 	test_obj_range_errors();
+	test_obj_smooth_octahedron();
+	test_obj_smooth_area_weighted();
+	test_obj_smooth_mixed();
+	test_obj_smooth_degenerate();
+	test_obj_smooth_uv_seam();
+	test_obj_smooth_tiny();
 
 	if (g_failures == 0) {
 		std::cout << "TODO OK\n";
