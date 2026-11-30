@@ -40,7 +40,13 @@ namespace luxel::vulkan
 		// Tabla de Features de Vulkan 1.3
 		constexpr std::array k_features13 = {
 			&vk::PhysicalDeviceVulkan13Features::dynamicRendering,
-			&vk::PhysicalDeviceVulkan13Features::synchronization2
+			&vk::PhysicalDeviceVulkan13Features::synchronization2,
+			// G2: dxc con -fspv-target-env=vulkan1.3 traduce el "discard" de HLSL a
+			// OpDemoteToHelperInvocation (el píxel deja de escribir, pero sigue
+			// ayudando a calcular las derivadas de sus vecinos, ddx/ddy y el mip
+			// de Sample). Sin activarla, la validación rechaza los shaders con
+			// discard. Obligatoria en toda GPU con Vulkan 1.3.
+			&vk::PhysicalDeviceVulkan13Features::shaderDemoteToHelperInvocation
 		};
 
 		// Habilita todos los campos de la tabla poniéndolos a vk::True

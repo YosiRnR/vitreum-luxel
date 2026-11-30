@@ -16,6 +16,7 @@
 #include <cstring>
 #include <string>
 #include <string_view>
+#include <limits>
 #include <cmath>
 #include <cstdint>
 #include <iostream>
@@ -663,6 +664,51 @@ static void test_obj_smooth_tiny()
 	CHECK(along_axis);
 }
 
+// 19) make_quad: 4 vértices y 6 índices, todo en z = 0 con normal +Z, área
+//     ancho x alto, los dos triángulos antihorarios vistos desde +Z
+//     (check_mesh lo mira con la normal) y la UV derecha: (0,0) en la esquina
+//     de arriba a la izquierda y (1,1) en la de abajo a la derecha.
+static void test_make_quad()
+{
+	std::cout << "[19] make_quad\n";
+	const luxel::MeshData quad = luxel::make_quad(2.0f, 3.0f);
+	CHECK(quad.vertices.size() == 4);
+	CHECK(quad.indices.size() == 6);
+	if (quad.vertices.size() != 4 || quad.indices.size() != 6) { return; }
+
+	const MeshStats s = check_mesh(quad, __LINE__);
+	CHECK(s.degenerate == 0);
+	CHECK(near(s.area, 6.0, 1e-5));
+
+	bool flat = true;
+	for (const auto& v : quad.vertices) {
+		if (v.position[2] != 0.0f || v.normal[0] != 0.0f || v.normal[1] != 0.0f || v.normal[2] != 1.0f) { flat = false; }
+	}
+	CHECK(flat);
+
+	// Cada esquina con su UV, esté en el orden que esté.
+	auto uv_at = [&](float x, float y, float u, float v) {
+		for (const auto& vert : quad.vertices) {
+			if (vert.position[0] == x && vert.position[1] == y) {
+				return vert.uv[0] == u && vert.uv[1] == v;
+			}
+		}
+		return false;
+	};
+	CHECK(uv_at(-1.0f,  1.5f, 0.0f, 0.0f));   // arriba a la izquierda
+	CHECK(uv_at( 1.0f,  1.5f, 1.0f, 0.0f));   // arriba a la derecha
+	CHECK(uv_at( 1.0f, -1.5f, 1.0f, 1.0f));   // abajo a la derecha
+	CHECK(uv_at(-1.0f, -1.5f, 0.0f, 1.0f));   // abajo a la izquierda
+
+	auto rejects = [](float w, float h) {
+		try { (void)luxel::make_quad(w, h); } catch (const std::invalid_argument&) { return true; }
+		return false;
+	};
+	CHECK(rejects(0.0f, 1.0f));
+	CHECK(rejects(1.0f, -1.0f));
+	CHECK(rejects(std::numeric_limits<float>::quiet_NaN(), 1.0f));
+}
+
 int main()
 {
 	std::cout << std::unitbuf;
@@ -684,6 +730,7 @@ int main()
 	test_obj_smooth_degenerate();
 	test_obj_smooth_uv_seam();
 	test_obj_smooth_tiny();
+	test_make_quad();
 
 	if (g_failures == 0) {
 		std::cout << "TODO OK\n";

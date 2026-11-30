@@ -1566,6 +1566,7 @@ static void test_renderer3d_materials(vitreum::Window& window);   // caso 38
 static void test_mip_levels();   // caso 39
 static void test_mip_generation(vitreum::Window& window);   // caso 40
 static void test_sampler_anisotropy(vitreum::Window& window);   // caso 41
+static void test_renderer3d_sprites(vitreum::Window& window);   // caso 42
 
 int main()
 {
@@ -1627,6 +1628,8 @@ int main()
 	test_mip_levels();
 	test_mip_generation(window);
 	test_sampler_anisotropy(window);
+
+	test_renderer3d_sprites(window);
 
 	std::cout << (g_failures == 0 ? "\nTODO OK\n" : "\nHAY FALLOS\n");
 	return g_failures == 0 ? 0 : 1;
@@ -1693,7 +1696,7 @@ static void test_renderer3d(vitreum::Window& window)
 	};
 
 	const uint32_t many = luxel::Renderer3D::k_max_objects_per_allocation + 10;
-	CHECK(luxel::Renderer3D::k_max_objects_per_allocation == luxel::k_frame_allocation_max_size / 144);
+	CHECK(luxel::Renderer3D::k_max_objects_per_allocation == luxel::k_frame_allocation_max_size / 160);   // 160 desde G2
 
 	auto* frame = rig.begin();
 	CHECK(frame != nullptr);
@@ -1753,7 +1756,7 @@ static void test_renderer3d_materials(vitreum::Window& window)
 	};
 
 	CHECK(r3d.material_count() == 1);   // el de MaterialHandle{}
-	CHECK(luxel::Renderer3D::k_max_materials == luxel::k_frame_allocation_max_size / 32);
+	CHECK(luxel::Renderer3D::k_max_materials == luxel::k_frame_allocation_max_size / 48);   // 48 desde G2
 
 	// Una textura de profundidad no se puede muestrear: rechazada, y la tabla
 	// no cambia.
@@ -1985,6 +1988,100 @@ static void test_sampler_anisotropy(vitreum::Window& window)
 	r2d.draw_quad({ .position = {  0.5f, 0.0f }, .size = { 1.0f, 0.02f }, .texture = texture.get(), .sampler = huge.get() });
 	r2d.end();
 	frame->commands().end_rendering();
+	rig.end(*frame);
+	CHECK(rig.run_frame());
+}
+
+// 42. Renderer3D, G2: recorte por alfa (alpha_cutoff del material) y un trozo
+//     de textura por envío (UvRect). Validación (fuera de [0, 1], NaN, UvRect
+//     no finito) y un lote con sprites recortados, celdas de una hoja y una
+//     volteada (min.x > max.x), sin avisos de validación. El resultado en
+//     pantalla se comprueba a ojo en games/iria25d (no hay lectura de píxeles).
+static void test_renderer3d_sprites(vitreum::Window& window)
+{
+	std::cout << "[42] Renderer3D: alpha_cutoff y UvRect (G2)\n";
+	FrameRig rig(window);
+	const auto extent = rig.swapchain->extent();
+	auto depth = rig.device->create_texture({
+		.width = extent.width, .height = extent.height,
+		.format = luxel::Format::D32_Float,
+		.usage = luxel::TextureUsage::DepthAttachment
+	});
+	luxel::Renderer3D r3d(*rig.device, rig.swapchain->color_format(), luxel::Format::D32_Float);
+	luxel::Mesh cube(*rig.device, luxel::make_cube());
+
+	auto expect_invalid_argument = [](auto&& f) {
+		try { f(); } catch (const std::invalid_argument&) { return true; }
+		return false;
+	};
+
+	// alpha_cutoff: de 0 a 1, ambos incluidos; fuera o NaN, rechazado sin
+	// tocar la tabla.
+	const uint32_t before = r3d.material_count();
+	CHECK(expect_invalid_argument([&] { r3d.create_material({ .alpha_cutoff = -0.1f }); }));
+	CHECK(expect_invalid_argument([&] { r3d.create_material({ .alpha_cutoff = 1.1f }); }));
+	CHECK(expect_invalid_argument([&] { r3d.create_material({ .alpha_cutoff = std::numeric_limits<float>::quiet_NaN() }); }));
+	CHECK(r3d.material_count() == before);
+	CHECK(!expect_invalid_argument([&] { (void)r3d.create_material({ .alpha_cutoff = 0.0f }); }));
+	CHECK(!expect_invalid_argument([&] { (void)r3d.create_material({ .alpha_cutoff = 1.0f }); }));
+
+	// Una "hoja" de 2x2 celdas RGBA sRGB: dos opacas y dos transparentes.
+	const std::array<std::byte, 16> pixels{
+		std::byte{ 255 }, std::byte{  80 }, std::byte{  80 }, std::byte{ 255 },
+		std::byte{   0 }, std::byte{   0 }, std::byte{   0 }, std::byte{   0 },
+		std::byte{   0 }, std::byte{   0 }, std::byte{   0 }, std::byte{   0 },
+		std::byte{  80 }, std::byte{  80 }, std::byte{ 255 }, std::byte{ 255 },
+	};
+	auto sheet = rig.device->create_texture({
+		.width = 2, .height = 2,
+		.format = luxel::Format::R8G8B8A8_SRGB,
+		.usage = luxel::TextureUsage::Sampled,
+		.mip_levels = 1,
+		.initial_data = pixels
+	});
+	auto nearest_clamp = rig.device->create_sampler({
+		.mag_filter = luxel::SamplerFilter::Nearest,
+		.min_filter = luxel::SamplerFilter::Nearest,
+		.address_mode_u = luxel::SamplerAddressMode::ClampToEdge,
+		.address_mode_v = luxel::SamplerAddressMode::ClampToEdge
+	});
+	const luxel::MaterialHandle sprite = r3d.create_material({
+		.type = luxel::MaterialType::Unlit,
+		.base_texture = sheet.get(),
+		.sampler = nearest_clamp.get(),
+		.alpha_cutoff = 0.5f
+	});
+	const luxel::MaterialHandle lit_cut = r3d.create_material({
+		.base_texture = sheet.get(),
+		.sampler = nearest_clamp.get(),
+		.alpha_cutoff = 0.5f
+	});
+
+	auto* frame = rig.begin();
+	CHECK(frame != nullptr);
+	if (frame == nullptr) { return; }
+	auto& cmd = frame->commands();
+	cmd.begin_rendering({ .clear = {}, .depth = depth.get() });
+	r3d.begin(*frame, luxel::math::Matrix4x4{}, {});
+
+	constexpr float nan = std::numeric_limits<float>::quiet_NaN();
+	constexpr float inf = std::numeric_limits<float>::infinity();
+	CHECK(expect_invalid_argument([&] { r3d.submit(cube, luxel::math::Matrix4x4{}, sprite, { { nan, 0.0f }, { 1.0f, 1.0f } }); }));
+	CHECK(expect_invalid_argument([&] { r3d.submit(cube, luxel::math::Matrix4x4{}, sprite, { { 0.0f, 0.0f }, { 1.0f, inf } }); }));
+
+	// (No se llama "small": <windows.h> lo define como macro.)
+	const auto tile_at = [](float x) {
+		return luxel::math::Matrix4x4::translate({ x, 0.0f, 0.5f }) * luxel::math::Matrix4x4::scale({ 0.2f, 0.2f, 0.2f });
+	};
+	r3d.submit(cube, tile_at(-0.6f), sprite);                                         // la hoja entera
+	r3d.submit(cube, tile_at(-0.2f), sprite, { { 0.0f, 0.0f }, { 0.5f, 0.5f } });    // celda de arriba a la izquierda
+	r3d.submit(cube, tile_at( 0.2f), sprite, { { 1.0f, 0.5f }, { 0.5f, 1.0f } });    // abajo a la derecha, volteada
+	r3d.submit(cube, tile_at( 0.6f), lit_cut, { { 0.5f, 0.0f }, { 1.0f, 0.5f } });   // transparente: todo descartado
+	r3d.end();
+	CHECK(r3d.last_object_count() == 4);
+	CHECK(r3d.last_draw_count() == 4);
+
+	cmd.end_rendering();
 	rig.end(*frame);
 	CHECK(rig.run_frame());
 }

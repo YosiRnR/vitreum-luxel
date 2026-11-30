@@ -81,4 +81,13 @@ namespace luxel
 	// `sectors` gajos alrededor del eje Y (longitud). Lanza invalid_argument si
 	// rings < 2, sectors < 3 o radius <= 0. Detalles en primitives.cpp.
 	[[nodiscard]] MeshData make_sphere(float radius = 0.5f, uint32_t rings = 16, uint32_t sectors = 32);
+
+	// Rectángulo de width x height en el plano XY, mirando a +Z (su cara de
+	// delante se ve desde +Z, que es donde está una cámara sin girar): 4
+	// vértices y 6 índices (2 triángulos antihorarios vistos desde +Z), normal
+	// (0, 0, 1) y la textura derecha: UV (0, 0) en la esquina de arriba a la
+	// izquierda (-w/2, +h/2) y (1, 1) en la de abajo a la derecha (+w/2, -h/2).
+	// Para sprites en el mundo 3D (G2). Lanza invalid_argument si width o
+	// height no son positivos.
+	[[nodiscard]] MeshData make_quad(float width = 1.0f, float height = 1.0f);
 }

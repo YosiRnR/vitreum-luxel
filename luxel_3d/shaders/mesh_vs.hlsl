@@ -35,9 +35,10 @@ static const uint k_frame_view_proj = 0;
 static const uint k_object_model          = 0;
 static const uint k_object_normal_matrix  = 64;
 static const uint k_object_material_index = 128;
+static const uint k_object_uv_rect        = 144;   // float4: UvRect (min.x, min.y, max.x, max.y), G2
 
-// MaterialRecord (renderer3d.cpp): 32 bytes.
-static const uint k_material_size     = 32;
+// MaterialRecord (renderer3d.cpp): 48 bytes desde G2.
+static const uint k_material_size     = 48;
 static const uint k_material_uv_scale = 16;
 
 // Una Matrix4x4 de luxel guardada en un buffer (por columnas): float4x4(a, b,
@@ -70,6 +71,7 @@ VSOutput vs_main(uint id : SV_VertexID)
     const float4x4 view_proj  = load_matrix(frame, push_constants.frame_offset + k_frame_view_proj);
     const float4x4 model      = load_matrix(objects, push_constants.object_offset + k_object_model);
     const float4x4 normal_mat = load_matrix(objects, push_constants.object_offset + k_object_normal_matrix);
+    const float4 uv_rect      = asfloat(objects.Load4(push_constants.object_offset + k_object_uv_rect));
 
     // El material del objeto: aquí solo hace falta su uv_scale (la escala se
     // aplica por vértice; interpolar uv * s es lo mismo que interpolar uv y
@@ -91,5 +93,17 @@ VSOutput vs_main(uint id : SV_VertexID)
     // longitud que le dé la escala; el PS la normaliza.
     output.normal   = mul((float3x3) normal_mat, normal);
     output.uv       = uv * uv_scale;
+
+    // El trozo de textura de ESTE objeto (UvRect, G2): la UV ya escalada se
+    // lleva a [min, max]:  uv' = min + uv * (max - min). Por defecto
+    // (0,0)-(1,1): no cambia. Con min.x > max.x el factor es negativo y la U
+    // recorre el trozo de derecha a izquierda: espejo horizontal (Iria
+    // mirando a la izquierda). Se aplica DESPUÉS de uv_scale: con escala > 1 y
+    // Repeat la UV se saldría del trozo a las celdas vecinas (para sprites,
+    // escala 1).
+    const float2 uv_min = uv_rect.xy;
+    const float2 uv_max = uv_rect.zw;
+    output.uv = uv_min + output.uv * (uv_max - uv_min);
+    
     return output;
 }

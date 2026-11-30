@@ -42,7 +42,7 @@ namespace luxel
 			uint32_t object_offset;      // byte donde empieza SU registro (no el del trozo)
 			uint32_t vertices_slot;      // hueco bindless del buffer de Vertex3D de su malla
 			uint32_t materials_slot;     // hueco bindless de la tabla de MaterialRecord
-			uint32_t materials_offset;   // byte donde empieza la tabla (el material i está en + i * 32)
+			uint32_t materials_offset;   // byte donde empieza la tabla (el material i está en + i * 48)
 		};
 
 		// Color elegido "a ojo" (sRGB) -> lineal, la misma aproximación que en
@@ -70,7 +70,8 @@ namespace luxel
 		std::array<float, 16> model;           //   0: column-major
 		std::array<float, 16> normal_matrix;   //  64: inversa traspuesta de model (se usa su 3x3)
 		uint32_t material_index;               // 128: posición en la tabla de materiales
-		std::array<uint32_t, 3> padding;       // 132: hasta 144 (múltiplo de 16)
+		std::array<uint32_t, 3> padding;       // 132
+		std::array<float, 4> uv_rect;          // 144: UvRect (min.x, min.y, max.x, max.y); hasta 160 (múltiplo de 16)
 	};
 
 	// Uno por material; la tabla entera se sube en cada lote.
@@ -80,6 +81,8 @@ namespace luxel
 		std::array<float, 2> uv_scale;         // 16
 		uint32_t texture_index;                // 24: hueco bindless de la textura
 		uint32_t sampler_index;                // 28: hueco bindless del sampler
+		float alpha_cutoff;                    // 32: 0 = sin recorte (G2)
+		std::array<uint32_t, 3> padding;       // 36: hasta 48 (crece de 16 en 16)
 	};
 
 	const uint32_t Renderer3D::k_max_objects_per_allocation =
@@ -99,14 +102,16 @@ namespace luxel
 		static_assert(offsetof(FrameData, light_dir) == 64);
 		static_assert(offsetof(FrameData, light_color) == 80);
 		static_assert(offsetof(FrameData, ambient) == 96);
-		static_assert(sizeof(ObjectRecord) == 144, "ObjectRecord: ver los shaders de luxel_3d");
+		static_assert(sizeof(ObjectRecord) == 160, "ObjectRecord: ver los shaders de luxel_3d");
 		static_assert(offsetof(ObjectRecord, normal_matrix) == 64);
 		static_assert(offsetof(ObjectRecord, material_index) == 128);
+		static_assert(offsetof(ObjectRecord, uv_rect) == 144);
 		static_assert(sizeof(ObjectRecord) % 16 == 0, "cada registro debe empezar alineado a 16");
-		static_assert(sizeof(MaterialRecord) == 32, "MaterialRecord: ver los shaders de luxel_3d");
+		static_assert(sizeof(MaterialRecord) == 48, "MaterialRecord: ver los shaders de luxel_3d");
 		static_assert(offsetof(MaterialRecord, uv_scale) == 16);
 		static_assert(offsetof(MaterialRecord, texture_index) == 24);
 		static_assert(offsetof(MaterialRecord, sampler_index) == 28);
+		static_assert(offsetof(MaterialRecord, alpha_cutoff) == 32);
 		static_assert(sizeof(PushConstants) == 28);
 
 		// Opacos, sin blending; cara de atrás fuera (las mallas de luxel_3d son
@@ -178,6 +183,11 @@ namespace luxel
 		if (desc.base_texture != nullptr && !has_flag(desc.base_texture->usage(), TextureUsage::Sampled)) {
 			throw std::invalid_argument("Renderer3D::create_material: la textura necesita uso Sampled");
 		}
+		// Escrito al revés (!(dentro)) para que NaN, que no cumple ninguna
+		// comparación, también se rechace.
+		if (!(desc.alpha_cutoff >= 0.0f && desc.alpha_cutoff <= 1.0f)) {
+			throw std::invalid_argument("Renderer3D::create_material: alpha_cutoff debe estar en [0, 1]");
+		}
 
 		Texture& texture = desc.base_texture ? *desc.base_texture : *m_white_texture;
 		Sampler& sampler = desc.sampler ? *desc.sampler : *m_default_sampler;
@@ -189,7 +199,9 @@ namespace luxel
 			                   srgb_to_linear(desc.base_color.z), desc.base_color.w },
 			.uv_scale      = { desc.uv_scale.x, desc.uv_scale.y },
 			.texture_index = texture.bindless_index(),
-			.sampler_index = sampler.bindless_index()
+			.sampler_index = sampler.bindless_index(),
+			.alpha_cutoff  = desc.alpha_cutoff,
+			.padding       = {}
 		});
 		m_materials.push_back(Material{ desc.type, Ref<Texture>(&texture), Ref<Sampler>(&sampler) });
 		return MaterialHandle{ static_cast<uint32_t>(m_materials.size() - 1) };
@@ -211,13 +223,17 @@ namespace luxel
 		m_submissions.clear();
 	}
 
-	void Renderer3D::submit(const Mesh& mesh, const math::Matrix4x4& model, MaterialHandle material)
+	void Renderer3D::submit(const Mesh& mesh, const math::Matrix4x4& model, MaterialHandle material, const UvRect& uv_rect)
 	{
 		if (m_frame == nullptr) {
 			throw std::logic_error("Renderer3D::submit: fuera de begin()/end()");
 		}
 		if (material.index >= m_materials.size()) {
 			throw std::invalid_argument("Renderer3D::submit: el material no es de este renderer");
+		}
+		const std::array<float, 4> uv = { uv_rect.min.x, uv_rect.min.y, uv_rect.max.x, uv_rect.max.y };
+		if (!std::ranges::all_of(uv, [](float v) { return std::isfinite(v); })) {
+			throw std::invalid_argument("Renderer3D::submit: UvRect con valores no finitos");
 		}
 
 		// La matriz de normales se calcula aquí (CPU, una vez por objeto) en vez
@@ -226,7 +242,8 @@ namespace luxel
 			.model          = model.m,
 			.normal_matrix  = model.Inverted().Transposed().m,
 			.material_index = material.index,
-			.padding        = {}
+			.padding        = {},
+			.uv_rect        = uv
 		});
 		m_submissions.push_back({ &mesh, m_materials[material.index].type });
 	}

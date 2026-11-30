@@ -147,4 +147,32 @@ namespace luxel
 
 		return data;
 	}
+
+	// make_quad (G2, contrato en mesh.h): esquinas 0 arriba a la izquierda, 1
+	// abajo a la izquierda, 2 abajo a la derecha y 3 arriba a la derecha;
+	// (0, 1, 2) y (0, 2, 3) son antihorarios vistos desde +Z.
+	MeshData make_quad(float width, float height)
+	{
+		if (!(width > 0.0f) || !(height > 0.0f)) {
+			throw std::invalid_argument("make_quad: width y height deben ser positivos");
+		}
+
+		const float half_w = 0.5f * width;
+		const float half_h = 0.5f * height;
+
+		MeshData mesh;
+		mesh.vertices = {
+			Vertex3D{ { -half_w,  half_h, 0.0f }, { 0.0f, 0.0f, 1.0f }, { 0.0f, 0.0f } }, // 0: arriba-izq
+			Vertex3D{ { -half_w, -half_h, 0.0f }, { 0.0f, 0.0f, 1.0f }, { 0.0f, 1.0f } }, // 1: abajo-izq
+			Vertex3D{ {  half_w, -half_h, 0.0f }, { 0.0f, 0.0f, 1.0f }, { 1.0f, 1.0f } }, // 2: abajo-der
+			Vertex3D{ {  half_w,  half_h, 0.0f }, { 0.0f, 0.0f, 1.0f }, { 1.0f, 0.0f } }, // 3: arriba-der
+		};
+
+		mesh.indices = {
+			0u, 1u, 2u,
+			0u, 2u, 3u,
+		};
+
+		return mesh;
+	}
 }

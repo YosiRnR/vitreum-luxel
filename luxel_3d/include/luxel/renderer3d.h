@@ -38,6 +38,14 @@ namespace luxel
 	//   sampler:      nullptr = lineal con Repeat.
 	//   uv_scale:     multiplica la UV de la malla (con Repeat, (4, 4) repite la
 	//                 textura 4 veces en cada eje: un suelo de baldosas).
+	//   alpha_cutoff: recorte por alfa (G2). Los píxeles cuyo alfa final
+	//                 (textura * base_color) sea MENOR que este valor se
+	//                 descartan: ni color ni profundidad, como si no
+	//                 estuvieran. Así un sprite con fondo transparente (Iria)
+	//                 queda delante o detrás de lo demás sin ordenar nada.
+	//                 0 = apagado (ningún alfa es menor que 0). De 0 a 1;
+	//                 fuera de ese rango o NaN, invalid_argument. El borde
+	//                 sale duro (un píxel está o no está), no semitransparente.
 	struct MaterialDescriptor
 	{
 		MaterialType type{ MaterialType::Lit };
@@ -45,6 +53,22 @@ namespace luxel
 		Texture* base_texture{ nullptr };
 		Sampler* sampler{ nullptr };
 		math::Vector2f uv_scale{ 1.0f, 1.0f };
+		float alpha_cutoff{ 0.0f };
+	};
+
+	// El trozo de la textura que usa UN envío (G2): la UV de la malla (ya
+	// multiplicada por el uv_scale del material) va de 0 a 1 y se lleva a
+	// [min, max]:  uv' = min + uv * (max - min).
+	// Por defecto, la textura entera. Sirve para las celdas de una hoja de
+	// sprites (cada frame de la animación, un rectángulo distinto) sin crear un
+	// material por celda. Con min.x > max.x la imagen sale volteada en
+	// horizontal (mirar a la izquierda): NO se voltea con una escala negativa
+	// en la matriz, que invertiría el sentido de los triángulos y CullMode::Back
+	// los quitaría.
+	struct UvRect
+	{
+		math::Vector2f min{ 0.0f, 0.0f };   // la esquina de arriba a la izquierda (R1c)
+		math::Vector2f max{ 1.0f, 1.0f };
 	};
 
 	// Un material del renderer, por número. Se copia y se compara como un
@@ -83,7 +107,8 @@ namespace luxel
 
 		// Crea un material (se puede en cualquier momento, también con un lote
 		// abierto). invalid_argument si la textura no tiene uso Sampled o si ya
-		// hay k_max_materials. Guarda un Ref a la textura y al sampler.
+		// hay k_max_materials, o si alpha_cutoff no está en [0, 1]. Guarda un
+		// Ref a la textura y al sampler.
 		MaterialHandle create_material(const MaterialDescriptor& desc);
 
 		uint32_t material_count() const noexcept { return static_cast<uint32_t>(m_materials.size()); }
@@ -93,8 +118,10 @@ namespace luxel
 
 		// Acumula un objeto. La malla tiene que seguir viva hasta end() (se
 		// guarda un puntero). logic_error fuera de begin()/end();
-		// invalid_argument si el material no es de este renderer.
-		void submit(const Mesh& mesh, const math::Matrix4x4& model, MaterialHandle material = {});
+		// invalid_argument si el material no es de este renderer o si el
+		// UvRect tiene algún valor no finito (NaN o infinito).
+		void submit(const Mesh& mesh, const math::Matrix4x4& model, MaterialHandle material = {},
+		            const UvRect& uv_rect = {});
 
 		// Ordena, sube los datos y graba los draws. El lote queda cerrado
 		// aunque algo lance. logic_error sin begin().
