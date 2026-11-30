@@ -1,0 +1,235 @@
+#include "game.h"
+#include "ttf_font.h"
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <format>
+#include <iostream>
+#include <string>
+
+namespace
+{
+	using luxel::math::Matrix4x4;
+	using luxel::math::Vector3f;
+
+	constexpr luxel::Format k_depth_format = luxel::Format::D32_Float;   // D24S8 no existe en AMD
+
+	// El mundo: suelo de k_ground_length x k_ground_depth, centrado en el origen,
+	// con la cara de arriba en y = 0. Iria anda por x en [-k_walk_x, k_walk_x] y
+	// puede meterse un poco hacia el fondo o hacia delante (z en [-k_walk_z, k_walk_z]).
+	constexpr float k_ground_length = 60.0f;
+	// 14 de fondo: el borde de delante (z = 7) queda ya fuera de la vista (con
+	// 10, se veía el canto del suelo y el cielo por debajo).
+	constexpr float k_ground_depth  = 14.0f;
+	constexpr float k_walk_x        = 28.0f;
+	constexpr float k_walk_z        = 1.5f;
+
+	constexpr float k_walk_speed  = 4.0f;   // unidades por segundo en X
+	constexpr float k_depth_speed = 2.5f;   // y en Z (más lento: es "profundidad")
+
+	// Cámara: de lado, algo por encima y mirando un poco hacia abajo. Sigue a
+	// Iria en X con un retraso suave (ver update).
+	constexpr float k_camera_height   = 3.0f;
+	constexpr float k_camera_distance = 10.0f;   // en +Z, hacia el jugador
+	constexpr float k_camera_pitch    = -0.22f;  // radianes (negativo = mira abajo)
+	constexpr float k_camera_follow   = 4.0f;    // cuanto mayor, más pegada
+
+	std::u8string to_u8(const std::string& s)
+	{
+		return { reinterpret_cast<const char8_t*>(s.data()), s.size() };
+	}
+
+	// Textura del suelo: 2x2 baldosas de hierba en dos verdes (sRGB), con una
+	// junta de tierra. Con uv_scale cada baldosa mide una unidad del mundo.
+	std::vector<std::byte> make_ground_pixels(uint32_t size)
+	{
+		std::vector<std::byte> pixels(size * size * 4);
+		const uint32_t half = size / 2;
+		for (uint32_t y = 0; y < size; ++y) {
+			for (uint32_t x = 0; x < size; ++x) {
+				const bool seam = (x % half) < 1 || (y % half) < 1;
+				const bool light = ((x / half) + (y / half)) % 2 == 0;
+				const unsigned char r = seam ? 110 : light ? 120 : 95;
+				const unsigned char g = seam ? 85  : light ? 185 : 160;
+				const unsigned char b = seam ? 55  : light ? 80  : 65;
+				std::byte* p = &pixels[(y * size + x) * 4];
+				p[0] = std::byte{ r }; p[1] = std::byte{ g }; p[2] = std::byte{ b }; p[3] = std::byte{ 255 };
+			}
+		}
+		return pixels;
+	}
+}
+
+Game::Game(luxel::Device& device, luxel::Format color_format)
+	: m_device(device)
+	, m_r3d(device, color_format, k_depth_format)
+	, m_r2d(device, color_format)
+	, m_cube(device, luxel::make_cube())
+	, m_sphere(device, luxel::make_sphere(0.5f, 16, 32))
+	, m_camera(50.0f, 16.0f, 9.0f, 0.1f, 200.0f)   // el aspecto se corrige en cada frame
+{
+	// Fuente del HUD (la misma que test_1). Sin ella el juego sigue, sin HUD.
+	m_font = load_ttf_font(device, "C:/Windows/Fonts/segoeuib.ttf", 48.0f);
+	if (!m_font) {
+		std::cout << "No hay C:/Windows/Fonts/segoeuib.ttf: sin HUD\n";
+	}
+
+	// Suelo: textura con mipmaps y anisotropía (se ve muy de lado).
+	constexpr uint32_t k_ground_size = 32;
+	const std::vector<std::byte> ground = make_ground_pixels(k_ground_size);
+	m_ground_texture = device.create_texture({
+		.width        = k_ground_size,
+		.height       = k_ground_size,
+		.format       = luxel::Format::R8G8B8A8_SRGB,
+		.usage        = luxel::TextureUsage::Sampled,
+		.mip_levels   = luxel::k_full_mip_chain,
+		.initial_data = ground
+	});
+	m_ground_sampler = device.create_sampler({
+		.mag_filter     = luxel::SamplerFilter::Nearest,
+		.min_filter     = luxel::SamplerFilter::Linear,
+		.mip_filter     = luxel::SamplerFilter::Linear,
+		.max_anisotropy = 16.0f
+	});
+	// La cara de arriba del cubo lleva la UV 0..1 entera: con 2x2 baldosas por
+	// textura, (largo/2, fondo/2) repeticiones = baldosas de 1 x 1.
+	m_ground_material = m_r3d.create_material({
+		.base_texture = m_ground_texture.get(),
+		.sampler      = m_ground_sampler.get(),
+		.uv_scale     = { k_ground_length / 2.0f, k_ground_depth / 2.0f }
+	});
+
+	// Colores en sRGB (create_material los pasa a lineal).
+	m_trunk_material  = m_r3d.create_material({ .base_color = { 0.45f, 0.30f, 0.18f, 1.0f } });
+	m_leaves_material = m_r3d.create_material({ .base_color = { 0.25f, 0.60f, 0.25f, 1.0f } });
+	m_rock_material   = m_r3d.create_material({ .base_color = { 0.60f, 0.60f, 0.62f, 1.0f } });
+	m_prop_material   = m_r3d.create_material({ .base_color = { 0.85f, 0.55f, 0.40f, 1.0f } });
+	m_player_material = m_r3d.create_material({ .base_color = { 0.95f, 0.45f, 0.65f, 1.0f } });
+
+	// Decorado OBJ: detrás del camino (z < 0) o delante (z > 0, tapa a Iria).
+	m_props.push_back({ load_obj_model(device, "suzanne.obj", 1.6f), { -8.0f, 0.0f, -2.2f }, 0.4f });
+	m_props.push_back({ load_obj_model(device, "teapot.obj",  1.8f), {  5.0f, 0.0f, -2.6f }, 2.2f });
+	m_props.push_back({ load_obj_model(device, "cow.obj",     2.2f), { 14.0f, 0.0f,  2.6f }, -0.6f });
+
+	m_camera.set_rotation({ k_camera_pitch, 0.0f, 0.0f });
+	m_camera.set_position({ m_player.x, k_camera_height, k_camera_distance });
+}
+
+Game::~Game() = default;
+
+void Game::update(float dt, const KeyboardState& keys)
+{
+	using vitreum::KeyCode;
+	m_time += dt;
+
+	// Andar: X a izquierda/derecha y Z hacia el fondo/delante.
+	float dx = 0.0f;
+	float dz = 0.0f;
+	if (keys.is_down(KeyCode::LeftArrow)  || keys.is_down(KeyCode::A)) { dx -= 1.0f; }
+	if (keys.is_down(KeyCode::RightArrow) || keys.is_down(KeyCode::D)) { dx += 1.0f; }
+	if (keys.is_down(KeyCode::UpArrow)    || keys.is_down(KeyCode::W)) { dz -= 1.0f; }   // hacia el fondo
+	if (keys.is_down(KeyCode::DownArrow)  || keys.is_down(KeyCode::S)) { dz += 1.0f; }   // hacia la cámara
+	m_player.x = std::clamp(m_player.x + dx * k_walk_speed * dt, -k_walk_x, k_walk_x);
+	m_player.z = std::clamp(m_player.z + dz * k_depth_speed * dt, -k_walk_z, k_walk_z);
+	if (dx != 0.0f) {
+		m_facing_right = dx > 0.0f;
+	}
+
+	// La cámara sigue a Iria en X con un retraso suave: cada frame recorre una
+	// fracción de lo que le falta. Con 1 - exp(-k * dt) esa fracción depende
+	// del tiempo, no de los frames: a 60 o a 144 Hz se mueve igual (con un
+	// "0,1 por frame" fijo iría más pegada cuantos más frames por segundo).
+	const Vector3f camera = m_camera.position();
+	const float follow = 1.0f - std::exp(-k_camera_follow * dt);
+	m_camera.set_position({ camera.x + (m_player.x - camera.x) * follow, k_camera_height, k_camera_distance });
+}
+
+void Game::ensure_depth(luxel::Size2D extent)
+{
+	if (m_depth && m_depth_size.width == extent.width && m_depth_size.height == extent.height) {
+		return;
+	}
+	// La vieja la destruye la destrucción diferida cuando la GPU acabe con ella.
+	m_depth = m_device.create_texture({
+		.width  = extent.width,
+		.height = extent.height,
+		.format = k_depth_format,
+		.usage  = luxel::TextureUsage::DepthAttachment
+	});
+	m_depth_size = extent;
+}
+
+void Game::render(luxel::Frame& frame, luxel::Size2D extent)
+{
+	ensure_depth(extent);
+	const float width  = static_cast<float>(extent.width);
+	const float height = static_cast<float>(extent.height);
+	m_camera.set_viewport_size(width, height);
+
+	auto& commands = frame.commands();
+
+	// --- Pasada 1: el mundo, con profundidad ---
+	commands.begin_rendering({ .clear = { 0.55f, 0.75f, 0.95f, 1.0f }, .depth = m_depth.get() });   // cielo
+	m_r3d.begin(frame, m_camera.view_proj_matrix(), {
+		.direction = { -0.4f, 1.0f, 0.6f },        // sol arriba a la izquierda, algo por delante
+		.color     = { 1.0f, 0.95f, 0.85f },
+		.ambient   = { 0.20f, 0.24f, 0.30f }       // el cielo da un ambiente azulado
+	});
+
+	// Suelo: un cubo aplastado con la cara de arriba en y = 0.
+	m_r3d.submit(m_cube, Matrix4x4::translate({ 0.0f, -0.1f, 0.0f }) * Matrix4x4::scale({ k_ground_length, 0.2f, k_ground_depth }),
+	             m_ground_material);
+
+	// Árboles al fondo (tronco + copa) y rocas delante, cada pocos metros.
+	for (float x = -27.0f; x <= 27.0f; x += 6.0f)
+	{
+		const float z = -3.6f + 0.4f * std::sin(x);   // no todos en fila
+		m_r3d.submit(m_cube, Matrix4x4::translate({ x, 0.7f, z }) * Matrix4x4::scale({ 0.3f, 1.4f, 0.3f }), m_trunk_material);
+		m_r3d.submit(m_sphere, Matrix4x4::translate({ x, 1.9f, z }) * Matrix4x4::scale({ 1.6f, 1.4f, 1.6f }), m_leaves_material);
+	}
+	for (float x = -24.0f; x <= 24.0f; x += 9.0f) {
+		m_r3d.submit(m_sphere, Matrix4x4::translate({ x, 0.15f, 3.2f }) * Matrix4x4::scale({ 0.9f, 0.5f, 0.7f }), m_rock_material);
+	}
+
+	// Decorado OBJ: fit lo deja apoyado en y = 0 y centrado; luego su giro y su sitio.
+	for (const Prop& prop : m_props) {
+		if (prop.model.mesh) {
+			m_r3d.submit(*prop.model.mesh,
+			             Matrix4x4::translate(prop.position) * Matrix4x4::rotateY(prop.yaw) * prop.model.fit,
+			             m_prop_material);
+		}
+	}
+
+	// Iria (provisional, G1): un bloque de 0,6 x 1,5 x 0,3 de pie en el suelo.
+	m_r3d.submit(m_cube, Matrix4x4::translate({ m_player.x, 0.75f, m_player.z }) * Matrix4x4::scale({ 0.6f, 1.5f, 0.3f }),
+	             m_player_material);
+
+	m_r3d.end();
+	commands.end_rendering();
+
+	// --- Pasada 2: HUD en píxeles, cargando lo dibujado ---
+	if (!m_font) {
+		return;
+	}
+	commands.begin_rendering({ .clear = {}, .color_load = luxel::LoadOp::Load });
+	m_r2d.begin_ui(frame, width, height);
+
+	const std::string lines[] = {
+		"Iria 2.5D (G1)   A/D o flechas: andar   W/S: fondo / delante",
+		std::format("Iria: x = {:.1f}  z = {:.1f}  mirando a la {}", m_player.x, m_player.z,
+		            m_facing_right ? "derecha" : "izquierda"),
+		std::format("Renderer3D: {} objetos, {} draws", m_r3d.last_object_count(), m_r3d.last_draw_count()),
+	};
+	constexpr float k_size = 22.0f;
+	float y = 12.0f;
+	for (const auto& line : lines)
+	{
+		const auto text = to_u8(line);
+		m_r2d.draw_text(*m_font, text, { 13.0f, y + 1.0f }, k_size, { 0.0f, 0.0f, 0.0f, 0.7f }, 0);   // sombra
+		m_r2d.draw_text(*m_font, text, { 12.0f, y }, k_size, {}, 1);
+		y += k_size * 1.3f;
+	}
+
+	m_r2d.end();
+	commands.end_rendering();
+}
