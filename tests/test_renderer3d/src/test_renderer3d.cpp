@@ -421,11 +421,7 @@ static void test_obj_read_errors()
 	expect_obj_error(read, "V 1 2 3\n", 1, "desconocida", __LINE__); // distingue mayúsculas
 }
 
-// ----------------------------------------------------------------------------
-// Casos 9 a 12: build_obj_mesh / parse_obj (M2). Ponlo a true cuando lo
-// tengas escrito en luxel_3d/src/obj_mesh.cpp.
-// ----------------------------------------------------------------------------
-constexpr bool k_obj_m2_done = false;
+// Casos 9 a 12: build_obj_mesh / parse_obj (M2).
 
 // Cubo de lado 1 con 8 posiciones, 6 normales y una cara de 4 lados por cada
 // normal (antihorarias vistas desde fuera). Con "negative", los mismos
@@ -532,15 +528,10 @@ int main()
 	test_order_draws_random();
 	test_obj_read();
 	test_obj_read_errors();
-	if constexpr (k_obj_m2_done) {
-		test_obj_cube();
-		test_obj_uv_and_fan();
-		test_obj_dedup();
-		test_obj_range_errors();
-	}
-	else {
-		std::cout << "[9-12] parse_obj: pendientes del M2 (k_obj_m2_done)\n";
-	}
+	test_obj_cube();
+	test_obj_uv_and_fan();
+	test_obj_dedup();
+	test_obj_range_errors();
 
 	if (g_failures == 0) {
 		std::cout << "TODO OK\n";
