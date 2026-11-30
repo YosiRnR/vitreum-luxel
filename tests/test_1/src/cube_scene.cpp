@@ -1,78 +1,48 @@
 #include "cube_scene.h"
-#include "cube_mesh.h"
-#include "cube_vs_spv.h"   // generadas al compilar por luxel_embed_shaders (tests/test_1/shaders)
-#include "cube_ps_spv.h"
+#include <cmath>
 #include <format>
 #include <numbers>
-#include <span>
 #include <string>
-#include <cstddef>
 
 namespace
 {
-	// Datos del cubo para este frame (R5e). Ya no caben en los 128 bytes de push
-	// constants (dos matrices = 128), así que van en la memoria temporal del
-	// frame (Frame::allocate) y las push constants solo dicen dónde están.
-	// Debe coincidir con las lecturas de cube_vs.hlsl y cube_ps.hlsl (offsets).
-	struct CubeFrameData
-	{
-		std::array<float, 16> mvp;            //   0: proyección * vista * modelo (column-major)
-		std::array<float, 16> normal_matrix;  //  64: lleva las normales al mundo (la 3x3 de arriba a la izquierda)
-		std::array<float, 4>  light_dir;      // 128: HACIA la luz, en el mundo, normalizada (w sin usar)
-		std::array<float, 4>  light_color;    // 144: rgb lineal (a sin usar)
-		std::array<float, 4>  ambient;        // 160: rgb lineal (a sin usar)
-	};
-	static_assert(sizeof(CubeFrameData) == 176);
-
-	// Debe coincidir con PushConstants de cube_vs.hlsl y cube_ps.hlsl.
-	struct CubePushConstants
-	{
-		uint32_t frame_data_slot;     // hueco bindless del buffer de CubeFrameData
-		uint32_t frame_data_offset;   // byte donde empieza dentro de ese buffer
-		uint32_t vertices_slot;       // hueco bindless del buffer de CubeVertex
-	};
-	static_assert(sizeof(CubePushConstants) == 12);
-
 	constexpr luxel::Format k_depth_format = luxel::Format::D32_Float;   // D24S8 no existe en AMD
 
-	constexpr luxel::CullMode k_cull_modes[] = { luxel::CullMode::Back, luxel::CullMode::Front, luxel::CullMode::None };
-	constexpr const char* k_cull_names[] = { "Back (se quitan las de atrás)", "Front (se quitan las de delante)", "None" };
-
 	constexpr float k_turn_speed = 1.5f;   // radianes por segundo con las flechas
+
+	// Anillo de objetos alrededor del centro.
+	constexpr int   k_ring_count  = 10;
+	constexpr float k_ring_radius = 4.0f;
 
 	std::u8string to_u8(const std::string& s)
 	{
 		return { reinterpret_cast<const char8_t*>(s.data()), s.size() };
 	}
+
+	// Colores del anillo, en sRGB (elegidos a ojo): Renderer3D los pasa a lineal.
+	luxel::math::Vector4f ring_color(int i)
+	{
+		constexpr luxel::math::Vector4f k_colors[] = {
+			{ 0.90f, 0.20f, 0.20f, 1.0f }, { 0.95f, 0.55f, 0.15f, 1.0f },
+			{ 0.95f, 0.80f, 0.15f, 1.0f }, { 0.45f, 0.80f, 0.20f, 1.0f },
+			{ 0.15f, 0.75f, 0.45f, 1.0f }, { 0.15f, 0.80f, 0.85f, 1.0f },
+			{ 0.20f, 0.45f, 0.90f, 1.0f }, { 0.45f, 0.30f, 0.90f, 1.0f },
+			{ 0.85f, 0.30f, 0.85f, 1.0f }, { 0.90f, 0.35f, 0.55f, 1.0f },
+		};
+		return k_colors[i % std::size(k_colors)];
+	}
 }
 
 CubeScene::CubeScene(luxel::Device& device, luxel::Format color_format)
 	: m_device(device)
+	, m_r3d(device, color_format, k_depth_format)
+	, m_cube(device, luxel::make_cube())
+	, m_sphere(device, luxel::make_sphere(0.5f, 24, 48))
 	, m_camera(60.0f, 16.0f, 9.0f, 0.1f, 100.0f)   // el aspecto se corrige en cada frame
 	, m_controller(m_camera, 3.0f)
 {
-	for (size_t i = 0; i < m_pipelines.size(); ++i)
-	{
-		m_pipelines[i] = device.create_graphics_pipeline({
-			.vs_byte_code  = cube_vs_spv,
-			.ps_byte_code  = cube_ps_spv,
-			.format        = color_format,
-			.cull_mode     = k_cull_modes[i],
-			.depth_format  = k_depth_format,
-			.depth_test    = true,
-			.depth_write   = true,
-			.depth_compare = luxel::CompareOp::Less
-		});
-	}
-
-	const auto vertices = cube_vertices();
-	const auto indices  = cube_indices();
-	m_vertices    = device.create_buffer(luxel::BufferDescriptor::from_data(vertices, luxel::BufferUsage::Storage));
-	m_indices     = device.create_buffer(luxel::BufferDescriptor::from_data(indices, luxel::BufferUsage::Index));
-	m_index_count = static_cast<uint32_t>(indices.size());
-
-	// Un poco por encima y mirando ligeramente hacia abajo.
-	m_camera.set_position({ 0.0f, 0.8f, 3.0f });
+	// Algo por encima y atrás, mirando un poco hacia abajo.
+	m_camera.set_position({ 0.0f, 2.0f, 7.0f });
 	m_camera.set_rotation({ -0.25f, 0.0f, 0.0f });
 }
 
@@ -96,9 +66,7 @@ void CubeScene::update(float dt, const KeyboardState& keys)
 	if (keys.is_down(KeyCode::DownArrow))  { pitch -= k_turn_speed * dt; }
 	m_controller.rotate(yaw, pitch);
 
-	if (keys.was_pressed(KeyCode::C)) { m_cull_index = (m_cull_index + 1) % static_cast<uint32_t>(m_pipelines.size()); }
 	if (keys.was_pressed(KeyCode::P)) { m_paused = !m_paused; }
-
 	if (keys.was_pressed(KeyCode::N)) { m_stretched = !m_stretched; }
 	if (keys.was_pressed(KeyCode::L)) { m_light_spins = !m_light_spins; }
 
@@ -129,6 +97,8 @@ void CubeScene::ensure_depth(luxel::Size2D extent)
 void CubeScene::render(luxel::Frame& frame, luxel::Size2D extent, luxel::Renderer2D& r2d, const luxel::BitmapFont* font)
 {
 	using luxel::math::Matrix4x4;
+	using luxel::math::Vector3f;
+	using luxel::math::Vector4f;
 
 	ensure_depth(extent);
 	const float width  = static_cast<float>(extent.width);
@@ -137,44 +107,43 @@ void CubeScene::render(luxel::Frame& frame, luxel::Size2D extent, luxel::Rendere
 
 	auto& commands = frame.commands();
 
-	// --- Pasada 1: el cubo, con profundidad ---
+	// --- Pasada 1: la escena 3D, con profundidad ---
 	commands.begin_rendering({ .clear = { 0.08f, 0.09f, 0.12f, 1.0f }, .depth = m_depth.get() });
 
-	// Modelo: girar y, con N, estirar antes en X (la escala va a la derecha:
-	// se aplica primero, en el espacio del propio cubo).
+	// Luz: de arriba, algo a la derecha y por delante; con L gira alrededor de Y.
+	const Vector4f light = Matrix4x4::rotateY(m_light_angle) * Vector4f{ 0.5f, 1.0f, 0.7f, 0.0f };
+	m_r3d.begin(frame, m_camera.view_proj_matrix(), {
+		.direction = { light.x, light.y, light.z },
+		.color     = { 1.0f, 0.95f, 0.85f },     // blanco algo cálido
+		.ambient   = { 0.12f, 0.13f, 0.16f }
+	});
+
+	// Suelo: un cubo aplastado. La escala va a la derecha (se aplica primero).
+	m_r3d.submit(m_cube, Matrix4x4::translate({ 0.0f, -1.1f, 0.0f }) * Matrix4x4::scale({ 14.0f, 0.2f, 14.0f }),
+	             { 0.55f, 0.55f, 0.58f, 1.0f });
+
+	// El cubo del centro, girando; con N, estirado antes en X.
 	Matrix4x4 model = Matrix4x4::rotateY(m_spin) * Matrix4x4::rotateX(m_spin * 0.6f);
 	if (m_stretched) {
 		model = model * Matrix4x4::scale({ 2.0f, 1.0f, 1.0f });
 	}
+	m_r3d.submit(m_cube, model, { 0.90f, 0.90f, 0.92f, 1.0f });
 
-	// Matriz de normales = INVERSA TRASPUESTA del modelo. Con `model` a secas
-	// solo vale mientras el cubo gire: al estirarlo, la normal se tumbaría
-	// con la superficie y dejaría de ser perpendicular a ella.
-	const Matrix4x4 normal_matrix = model.Inverted().Transposed();
+	// Una esfera grande a la derecha: aquí las normales sí cambian dentro de
+	// cada triángulo (se interpolan entre vértices).
+	m_r3d.submit(m_sphere, Matrix4x4::translate({ 2.2f, 0.0f, 0.0f }) * Matrix4x4::scale({ 1.6f, 1.6f, 1.6f }),
+	             { 0.95f, 0.95f, 0.95f, 1.0f });
 
-	// Luz: de arriba, algo a la derecha y por delante; con L gira alrededor de Y.
-	const luxel::math::Vector4f light = Matrix4x4::rotateY(m_light_angle) * luxel::math::Vector4f{ 0.5f, 1.0f, 0.7f, 0.0f };
-	const luxel::math::Vector3f light_dir = luxel::math::Vector3f{ light.x, light.y, light.z }.normalized();
+	// El anillo: cubos y esferas alternos, girando despacio alrededor del centro.
+	for (int i = 0; i < k_ring_count; ++i)
+	{
+		const float angle = m_spin * 0.3f + 2.0f * std::numbers::pi_v<float> * static_cast<float>(i) / k_ring_count;
+		const Vector3f where{ k_ring_radius * std::cos(angle), -0.5f, k_ring_radius * std::sin(angle) };
+		const Matrix4x4 ring_model = Matrix4x4::translate(where) * Matrix4x4::rotateY(-angle) * Matrix4x4::scale({ 0.8f, 0.8f, 0.8f });
+		m_r3d.submit(i % 2 == 0 ? m_cube : m_sphere, ring_model, ring_color(i));
+	}
 
-	const CubeFrameData frame_data{
-		.mvp           = (m_camera.view_proj_matrix() * model).m,
-		.normal_matrix = normal_matrix.m,
-		.light_dir     = { light_dir.x, light_dir.y, light_dir.z, 0.0f },
-		.light_color   = { 1.0f, 0.95f, 0.85f, 0.0f },   // blanco algo cálido
-		.ambient       = { 0.12f, 0.13f, 0.16f, 0.0f }   // lo que llega a las caras en sombra
-	};
-	const luxel::BufferAllocation allocation = frame.allocate(std::as_bytes(std::span(&frame_data, 1)));
-
-	const CubePushConstants push_constants{
-		.frame_data_slot   = allocation.slot_index,
-		.frame_data_offset = allocation.offset,
-		.vertices_slot     = m_vertices->bindless_index()
-	};
-	commands.bind_pipeline(*m_pipelines[m_cull_index]);
-	commands.bind_constants(std::as_bytes(std::span(&push_constants, 1)));
-	commands.bind_index_buffer(*m_indices, luxel::IndexType::Uint16);
-	commands.draw_indexed(m_index_count);
-
+	m_r3d.end();
 	commands.end_rendering();
 
 	// --- Pasada 2: el HUD, cargando lo que dibujó la pasada 1 ---
@@ -189,8 +158,9 @@ void CubeScene::render(luxel::Frame& frame, luxel::Size2D extent, luxel::Rendere
 	const auto& rot = m_camera.rotation();
 	const std::string lines[] = {
 		"WASD: moverse   E/Q: subir/bajar   flechas: girar",
-		std::format("C: culling = {}   P: {} el giro", k_cull_names[m_cull_index], m_paused ? "reanudar" : "pausar"),
-		std::format("N: estirar en X ({})   L: girar la luz ({})", m_stretched ? "sí" : "no", m_light_spins ? "sí" : "no"),
+		std::format("P: {} el giro   N: estirar en X ({})   L: girar la luz ({})",
+		            m_paused ? "reanudar" : "pausar", m_stretched ? "sí" : "no", m_light_spins ? "sí" : "no"),
+		std::format("Renderer3D: {} objetos, {} draws", m_r3d.last_object_count(), m_r3d.last_draw_count()),
 		std::format("Cámara: ({:.2f}, {:.2f}, {:.2f})   guiñada {:.0f}º   cabeceo {:.0f}º",
 		            pos.x, pos.y, pos.z, rot.y * k_rad_to_deg, rot.x * k_rad_to_deg),
 	};

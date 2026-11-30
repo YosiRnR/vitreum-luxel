@@ -94,7 +94,7 @@ enum class SceneKind
 	Stress,        // 100x100 quads girando: mide el coste en CPU de un lote grande
 	SpriteSheet,   // hoja de sprites generada: recortes de UV, animación y Nearest vs Linear
 	Iria,          // fondo + hoja de sprites de Iria: correr, idle y saltar
-	Cube           // R5d: cubo 3D con profundidad, culling y cámara libre (cube_scene.h)
+	Cube           // R5d: escena 3D con profundidad y cámara libre; Renderer3D desde R5f-2 (cube_scene.h)
 };
 
 // Medidas para el título de la ventana de estrés (se promedian y se muestran
@@ -703,7 +703,7 @@ int main(int argc, char** argv)
 	// (Títulos solo en ASCII: los acentos en títulos están aparcados en vitreum.)
 	windows.push_back(make_render_window(*render_device, "Iria - flechas o A/D: mover, espacio o W: saltar",
 	                                     { 1280,  720 }, { 0.0f,  0.0f,  0.0f,  1.0f }, false, SceneKind::Iria));
-	windows.push_back(make_render_window(*render_device, "Cubo - WASD, E/Q, flechas, C: culling, P: pausa",
+	windows.push_back(make_render_window(*render_device, "3D - WASD, E/Q, flechas, P: pausa, N: estirar, L: luz",
 	                                     { 1024,  768 }, { 0.0f,  0.0f,  0.0f,  1.0f }, false, SceneKind::Cube));
 
 	const auto color_format = windows.front()->swapchain->color_format();
@@ -729,7 +729,7 @@ int main(int argc, char** argv)
 	for (auto& render_window : windows) {
 		render_window->window.show();
 	}
-	// La escena del cubo (R5d) crea sus pipelines con el mismo formato de color.
+	// La escena 3D crea su Renderer3D con el mismo formato de color.
 	RenderWindow& cube_window = *windows[3];
 	cube_window.cube = std::make_unique<CubeScene>(*render_device, color_format);
 

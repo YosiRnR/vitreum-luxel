@@ -13,8 +13,6 @@ add_executable(test_1
     "src/gdi_font_atlas.cpp"
     "src/ttf_font.h"
     "src/ttf_font.cpp"
-    "src/cube_mesh.h"
-    "src/cube_mesh.cpp"
     "src/cube_scene.h"
     "src/cube_scene.cpp"
 )
@@ -24,6 +22,7 @@ target_link_libraries(test_1
         vitreum
         luxel_ui    # arrastra luxel_2d y luxel (los enlaza como PUBLIC)
         luxel_ttf   # el rasterizador propio (ttf_font.cpp)
+        luxel_3d    # Renderer3D y mallas (cube_scene.cpp, R5f-2)
         gdi32       # GDI de Win32: genera el atlas de la fuente (gdi_font_atlas.cpp)
 )
 
@@ -48,11 +47,4 @@ set_target_properties(test_1 PROPERTIES
 # (dos literales seguidos se concatenan solos).
 target_compile_definitions(test_1 PRIVATE
     "LUXEL_TEST_ASSETS_DIR=\"${CMAKE_SOURCE_DIR}/tests/assets\""
-)
-
-# Shaders propios de test_1 (R5d, el cubo): cada .hlsl se compila con dxc y se
-# incrusta como cabecera (<build>/tests/test_1/test_1_shaders/cube_vs_spv.h...).
-luxel_embed_shaders(test_1
-    shaders/cube_vs.hlsl
-    shaders/cube_ps.hlsl
 )

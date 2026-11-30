@@ -9,6 +9,7 @@
 #include <luxel/luxel.h>
 #include <luxel/renderer2d.h>
 #include <luxel/mesh.h>
+#include <luxel/renderer3d.h>
 #include "backends/vulkan/vulkan_device.h"
 #include "backends/vulkan/vulkan_frame_allocator.h"
 #include "backends/vulkan/vulkan_memory_allocator.h"
@@ -1556,6 +1557,7 @@ static void test_two_passes_load(vitreum::Window& window)
 	CHECK(frames == 5);
 }
 static void test_mesh();   // caso 36, definido al final
+static void test_renderer3d(vitreum::Window& window);   // caso 37
 
 int main()
 {
@@ -1611,6 +1613,7 @@ int main()
 	test_two_passes_load(window);
 
 	test_mesh();
+	test_renderer3d(window);
 
 	std::cout << (g_failures == 0 ? "\nTODO OK\n" : "\nHAY FALLOS\n");
 	return g_failures == 0 ? 0 : 1;
@@ -1652,4 +1655,60 @@ static void test_mesh()
 		CHECK(throws(cube.vertices, out_of_range));   // 24 no existe
 	}
 	CHECK(device->ref_count() == 1);
+}
+
+// 37. Renderer3D (R5f-2): un draw por objeto; más objetos de los que caben en
+//     una reserva (k_max_objects_per_allocation) se suben en varios trozos;
+//     logic_error si se usa fuera de orden; sin avisos de validación.
+static void test_renderer3d(vitreum::Window& window)
+{
+	std::cout << "[37] Renderer3D: objetos, trozos y orden de uso\n";
+	FrameRig rig(window);
+	const auto extent = rig.swapchain->extent();
+	auto depth = rig.device->create_texture({
+		.width = extent.width, .height = extent.height,
+		.format = luxel::Format::D32_Float,
+		.usage = luxel::TextureUsage::DepthAttachment
+	});
+	luxel::Renderer3D r3d(*rig.device, rig.swapchain->color_format(), luxel::Format::D32_Float);
+	luxel::Mesh cube(*rig.device, luxel::make_cube());
+	luxel::Mesh sphere(*rig.device, luxel::make_sphere(0.5f, 8, 16));
+
+	auto expect_logic_error = [](auto&& f) {
+		try { f(); } catch (const std::logic_error&) { return true; }
+		return false;
+	};
+
+	const uint32_t many = luxel::Renderer3D::k_max_objects_per_allocation + 10;
+	CHECK(luxel::Renderer3D::k_max_objects_per_allocation == luxel::k_frame_allocation_max_size / 144);
+
+	auto* frame = rig.begin();
+	CHECK(frame != nullptr);
+	if (frame == nullptr) { return; }
+	auto& cmd = frame->commands();
+	cmd.begin_rendering({ .clear = {}, .depth = depth.get() });
+
+	CHECK(expect_logic_error([&] { r3d.submit(cube, luxel::math::Matrix4x4{}); }));
+	CHECK(expect_logic_error([&] { r3d.end(); }));
+
+	// Lote vacío: ni pipeline ni draws.
+	r3d.begin(*frame, luxel::math::Matrix4x4{}, {});
+	CHECK(expect_logic_error([&] { r3d.begin(*frame, luxel::math::Matrix4x4{}, {}); }));
+	r3d.end();
+	CHECK(r3d.last_object_count() == 0 && r3d.last_draw_count() == 0);
+
+	// Muchos objetos, mallas alternas y un color cualquiera: dos trozos.
+	r3d.begin(*frame, luxel::math::Matrix4x4{}, {});
+	for (uint32_t i = 0; i < many; ++i) {
+		const auto model = luxel::math::Matrix4x4::translate({ 0.001f * static_cast<float>(i), 0.0f, 0.5f })
+		                 * luxel::math::Matrix4x4::scale({ 0.01f, 0.01f, 0.01f });
+		r3d.submit(i % 2 == 0 ? cube : sphere, model, { 0.5f, 0.6f, 0.7f, 1.0f });
+	}
+	r3d.end();
+	CHECK(r3d.last_object_count() == many);
+	CHECK(r3d.last_draw_count() == many);
+
+	cmd.end_rendering();
+	rig.end(*frame);
+	CHECK(rig.run_frame());
 }
