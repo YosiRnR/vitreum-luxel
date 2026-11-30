@@ -833,9 +833,34 @@ Este proyecto es para APRENDER, no para conseguir código rápido. Eres mi tutor
   `tests/test_renderer3d` (sin GPU, compila `primitives.cpp`): normales,
   UV, índices, orden de cada triángulo y área + volumen con signo (solo sale
   el de la figura y positivo si está cerrada y todo mira hacia fuera).
-  `test_deferred` 36 (enlaza ya con `luxel_3d`). `test_1` aún usa su
-  `cube_mesh` (se cambia en R5f-2).
-  Siguiente: R5f-2 (`Renderer3D`). Después, opcional: T6 de `docs/ttf-design.md` (kerning con
+  `test_deferred` 36 (enlaza ya con `luxel_3d`).
+  R5f-2 hecho (`Renderer3D`, material `Lit` de un color; los shaders los
+  escribió el usuario): `include/luxel/renderer3d.h`: `DirectionalLight`
+  (dirección HACIA la luz, color y ambiente) y `Renderer3D(device,
+  formato_color, formato_profundidad)` con `begin(frame, view_proj, luz)` /
+  `submit(mesh, model, base_color sRGB)` / `end()` (dentro de
+  `begin_rendering`; `logic_error` fuera de orden; `end()` cierra el lote
+  aunque algo lance), `last_object_count()`/`last_draw_count()`.
+  `src/renderer3d.cpp`: `FrameData` (112 bytes: `view_proj`, luz normalizada,
+  color, ambiente) UNA reserva por lote; `ObjectRecord` (144 bytes: modelo,
+  matriz de normales = `Inverted().Transposed()` y color ya en lineal, ambas
+  cosas en `submit`, una vez por objeto) subidos en trozos de
+  `k_max_objects_per_allocation` (1 MB / 144 = 7.281); push constants de 20
+  bytes (slot y offset del `FrameData`, slot y offset del registro del objeto,
+  slot de vértices); un `draw_indexed` por objeto, `bind_index_buffer`
+  (`Uint32`) solo si cambia la malla; pipeline con `CullMode::Back` y
+  profundidad `Less`. Shaders `luxel_3d/shaders/lit_vs.hlsl`/`lit_ps.hlsl`
+  (`luxel_embed_shaders(luxel_3d ...)`). Trampas vistas: el PS leía la luz
+  sin sumar `frame_offset` (funcionaba por casualidad: hoy el `FrameData` es
+  la primera reserva del frame) y sin normalizar la normal el suelo (cubo
+  aplastado a 0,2 en Y: su normal de arriba sale de largo 5) salía blanco
+  puro. `test_1`: `CubeScene` usa `Renderer3D` (suelo, cubo central con N,
+  esfera y anillo de 10 cubos/esferas de colores; HUD con objetos y draws);
+  fuera `cube_mesh.*`, los shaders del cubo y la tecla C (culling fijo `Back`).
+  `test_deferred` 37 (lote vacío, k_max + 10 objetos = 2 trozos y otros tantos
+  draws, `logic_error`).
+  Siguiente: R5f-3 (tabla de materiales con textura, `Unlit`, orden por
+  pipeline y malla). Después, opcional: T6 de `docs/ttf-design.md` (kerning con
   `kern`, quizá `OS/2` para las métricas de línea).
   Aparcado: más widgets (casillas, deslizadores, menús...) cuando los pida el
   editor.

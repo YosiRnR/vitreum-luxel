@@ -288,7 +288,13 @@ La UI se divide en dos partes que no conviene mezclar:
       los polos). `tests/test_renderer3d` (área y volumen con signo para
       comprobar que la malla está cerrada y mira hacia fuera) y caso 36 de
       `test_deferred`.
-    - R5f-2: `Renderer3D` con material `Lit` de un color; `CubeScene` lo usa.
+    - R5f-2 (hecho): `Renderer3D` con material `Lit` de un color; `CubeScene`
+      lo usa. `FrameData` (vista-proyección y luz) una vez por lote,
+      `ObjectRecord` (modelo, matriz de normales y color lineal, calculados en
+      `submit`) por objeto, subidos en trozos de 1 MB; push constants con
+      slot y offset de cada uno (los shaders suman SIEMPRE el offset de su
+      reserva) y un `draw_indexed` por objeto, sin volver a enlazar índices si
+      la malla se repite. Caso 37 de `test_deferred`.
     - R5f-3: tabla de materiales con textura, `Unlit`, orden por pipeline.
 - **R6. Capa de motor**: `Scene`, entidades y componentes. Va al final a
   propósito: con renderers que funcionen se sabe qué necesita la escena.
