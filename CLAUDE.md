@@ -956,7 +956,22 @@ Este proyecto es para APRENDER, no para conseguir código rápido. Eres mi tutor
   `test_renderer3d` 9-12 (cubo de 8 posiciones y 6 normales = 24 vértices y 36
   índices, igual con negativos; UV y abanico; esquinas repetidas; fuera de
   rango con la línea).
-  Siguiente: M3 (normales que faltan) y M4 (modelo en la escena 3D de `test_1`).
+  M3 hecho (en `obj_mesh.cpp`, escrito por el usuario): normales de los
+  vértices sin `vn`. Vectores paralelos a `vertices`: `needs_normal`
+  (`uint8_t`, no `vector<bool>`) y `pos_indices` (posición del fichero). Suma
+  POR POSICIÓN (`pos_normals` del tamaño de `obj.positions`), no por vértice:
+  en una costura de UV la misma posición da dos vértices y sumando por vértice
+  se vería una línea en la luz. Cada triángulo con algún vértice sin `vn` suma
+  `cross(b - a, c - a)` SIN normalizar (longitud = 2 x área: pondera por área)
+  solo en esos vértices; los que traen `vn` la conservan tal cual. Normaliza
+  con `lengthSquared() > 0` y `1 / sqrt`, sin `Vector3f::normalized()` (su
+  umbral absoluto de 1e-6 hacía caer en el repuesto a un modelo diminuto
+  válido); suma nula -> (0, 1, 0). `test_renderer3d` 13-18 (octaedro =
+  normales por los ejes, ponderación por área (1, 0, 16), con y sin `vn`
+  mezclados, degenerado sin NaN, costura de UV y octaedro a escala 0,0001).
+  Visto: con un cuadrilátero en abanico, las esquinas 0 y 2 están en dos
+  triángulos y la 1 y la 3 en uno; por eso los tests usan solo triángulos.
+  Siguiente: M4 (modelo en la escena 3D de `test_1`).
 - Entorno de compilación (para el asistente): desde Git Bash, cargar
   `vcvars64.bat` de VS 2026 (`C:\Program Files\Microsoft Visual Studio\18\Insiders\VC\Auxiliary\Build`)
   y `cmake --build out/build/clangcl-debug`. No hay presets de build, solo de

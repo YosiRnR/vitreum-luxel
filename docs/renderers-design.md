@@ -185,10 +185,12 @@ Decidido con el usuario:
   2. `build_obj_mesh`: resuelve y valida índices, junta las esquinas con la
      misma clave (pos, uv, normal) con un `unordered_map` (un cubo de 8
      posiciones y 6 normales da 24 vértices, no 36), triangula en abanico,
-     voltea la V y (M3) calcula las normales que falten: las esquinas sin `vn`
-     comparten clave con normal "ausente", así las caras que se tocan quedan
-     suavizadas; a cada una se le suma el producto vectorial SIN normalizar de
-     su cara (ya pondera por área) y se normaliza al final.
+     voltea la V y (M3) calcula las normales que falten: se suma, por
+     POSICIÓN del fichero (no por vértice: en una costura de UV una posición
+     da dos vértices), el producto vectorial SIN normalizar de cada triángulo
+     que la toca (su longitud es el doble de su área: pondera por área) y se
+     normaliza al final; los vértices con `vn` no se tocan ni suman. Una suma
+     nula (triángulo degenerado) da (0, 1, 0).
 
 ## Lo que le falta hoy al RHI
 
@@ -339,7 +341,9 @@ Decidido con el usuario:
     su rango ("no viene" = máximo de `uint32_t`), esquinas repetidas juntadas
     con `unordered_map` y un hash propio (×31 por campo: el orden cuenta),
     abanico y V volteada. Casos 9-12 de `test_renderer3d`.
-  - M3 (del usuario): normales que faltan, suavizadas.
+  - M3 (hecho, escrito por el usuario): normales que faltan, suavizadas POR
+    POSICIÓN (una costura de UV no deja línea en la luz), ponderadas por área
+    y normalizadas sin umbral absoluto. Casos 13-18 de `test_renderer3d`.
   - M4: un modelo de verdad en la escena 3D de `test_1`.
 - **R6. Capa de motor**: `Scene`, entidades y componentes. Va al final a
   propósito: con renderers que funcionen se sabe qué necesita la escena.
