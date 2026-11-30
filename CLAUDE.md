@@ -943,14 +943,20 @@ Este proyecto es para APRENDER, no para conseguir código rápido. Eres mi tutor
   bien escrito con `\r\n`, tabuladores, ignorados y contadores; con el locale
   `es-ES` puesto) y 8 (17 errores, cada uno con su línea). Probado también con
   MSVC (el literal "línea" sale bien).
-  M2 (del usuario, pendiente): `luxel_3d/src/obj_mesh.cpp` tiene el esqueleto
-  con pistas (resolver índices a base 0 con su rango, clave (pos, uv, normal)
-  con `operator==` y hash para `unordered_map`, abanico, `v' = 1 - v`). Los
-  tests 9-12 ya están escritos en `test_renderer3d` (cubo de 8 posiciones y 6
-  normales = 24 vértices y 36 índices, igual con negativos; UV y abanico;
-  esquinas repetidas; fuera de rango con la línea) y se activan con
-  `k_obj_m2_done = true`. Mientras, `build_obj_mesh` lanza `logic_error`.
-  Luego M3 (normales que faltan) y M4 (modelo en la escena 3D de `test_1`).
+  M2 hecho (`luxel_3d/src/obj_mesh.cpp`, escrito por el usuario):
+  `resolve_index` (cuentas en `int64_t`, devuelve `uint32_t`; "no viene" =
+  `kMissingIndex` = máximo de `uint32_t`, que nunca es válido porque el más
+  alto es `count - 1`); `CornerKey` {pos, uv, normal} `uint32_t` con
+  `operator== = default` y `CornerKeyHash` (h = (pos·31 + uv)·31 + normal en
+  `size_t`: el orden cuenta, a diferencia de XOR, y desbordar sin signo está
+  definido); `unordered_map<CornerKey, uint32_t, CornerKeyHash>` con
+  `try_emplace(clave, vertices.size())` (el índice del nuevo es el tamaño
+  ANTES del `push_back`); un vector de índices por cara reutilizado y luego el
+  abanico; UV con `1 - v` o (0, 0), normal o (0, 0, 0) si no vienen.
+  `test_renderer3d` 9-12 (cubo de 8 posiciones y 6 normales = 24 vértices y 36
+  índices, igual con negativos; UV y abanico; esquinas repetidas; fuera de
+  rango con la línea).
+  Siguiente: M3 (normales que faltan) y M4 (modelo en la escena 3D de `test_1`).
 - Entorno de compilación (para el asistente): desde Git Bash, cargar
   `vcvars64.bat` de VS 2026 (`C:\Program Files\Microsoft Visual Studio\18\Insiders\VC\Auxiliary\Build`)
   y `cmake --build out/build/clangcl-debug`. No hay presets de build, solo de

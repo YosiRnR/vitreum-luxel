@@ -335,9 +335,10 @@ Decidido con el usuario:
 - **M. Mallas de fichero (OBJ)**, en `luxel_3d`. Detalles en "Lector de OBJ".
   - M1 (hecho): `read_obj`, texto -> `ObjData` en crudo (sintaxis, números con
     `from_chars`, errores con línea). Casos 7 y 8 de `test_renderer3d`.
-  - M2 (del usuario): `build_obj_mesh`: índices a base 0 con su rango, esquinas
-    repetidas juntadas con `unordered_map`, abanico y V volteada. Tests 9-12
-    ya escritos (`k_obj_m2_done`).
+  - M2 (hecho, escrito por el usuario): `build_obj_mesh`: índices a base 0 con
+    su rango ("no viene" = máximo de `uint32_t`), esquinas repetidas juntadas
+    con `unordered_map` y un hash propio (×31 por campo: el orden cuenta),
+    abanico y V volteada. Casos 9-12 de `test_renderer3d`.
   - M3 (del usuario): normales que faltan, suavizadas.
   - M4: un modelo de verdad en la escena 3D de `test_1`.
 - **R6. Capa de motor**: `Scene`, entidades y componentes. Va al final a
