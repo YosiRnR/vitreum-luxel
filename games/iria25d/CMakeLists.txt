@@ -9,18 +9,22 @@ cmake_minimum_required(VERSION 3.21)
 project(iria25d LANGUAGES CXX)
 
 # Algunas piezas de aplicación ya escritas para test_1 (teclado, fuente TTF,
-# carga de OBJ, fit_model) se compilan también aquí, tal cual, desde su
-# carpeta. Es provisional: cuando haya capa de motor (R6) se mudarán a una
-# biblioteca común y este bloque desaparecerá. Así no hay dos copias que
-# mantener mientras tanto.
+# carga de OBJ, fit_model, el controlador de Iria y stb_image) se compilan
+# también aquí, tal cual, desde su carpeta. Es provisional: cuando haya capa
+# de motor (R6) se mudarán a una biblioteca común y este bloque desaparecerá.
+# Así no hay dos copias que mantener mientras tanto.
 set(TEST_1_SRC "${CMAKE_SOURCE_DIR}/tests/test_1/src")
 
 add_executable(iria25d
     src/main.cpp
     src/game.h
     src/game.cpp
+    src/image_loading.h
+    src/image_loading.cpp
     # Prestadas de test_1 (ver arriba):
     "${TEST_1_SRC}/keyboard_state.h"
+    "${TEST_1_SRC}/iria_controller.h"
+    "${TEST_1_SRC}/stb_image.h"
     "${TEST_1_SRC}/ttf_font.h"
     "${TEST_1_SRC}/ttf_font.cpp"
     "${TEST_1_SRC}/obj_model.h"

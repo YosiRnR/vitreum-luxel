@@ -1,4 +1,5 @@
 #include "game.h"
+#include "image_loading.h"
 #include "ttf_font.h"
 #include <algorithm>
 #include <cmath>
@@ -24,8 +25,29 @@ namespace
 	constexpr float k_walk_x        = 28.0f;
 	constexpr float k_walk_z        = 1.5f;
 
-	constexpr float k_walk_speed  = 4.0f;   // unidades por segundo en X
-	constexpr float k_depth_speed = 2.5f;   // y en Z (más lento: es "profundidad")
+	constexpr float k_depth_speed = 2.5f;   // en Z (más despacio: es "profundidad")
+
+	// Iria (G2). El quad mide k_iria_sprite_size x k_iria_sprite_size (la
+	// celda de la hoja es cuadrada, 256x256) y el dibujo no la llena: así
+	// Iria sale algo más alta que la vaca (elegido a ojo con capturas).
+	// IriaController (de test_1) está pensado para un quad de 0,9 en la vista
+	// 2D: sus unidades (velocidad, altura del salto) se pasan al mundo
+	// multiplicando por k_iria_scale, y así corre y salta "lo mismo" respecto
+	// a su tamaño.
+	constexpr float k_iria_sprite_size = 2.6f;
+	constexpr float k_iria_scale       = k_iria_sprite_size / 0.9f;
+	constexpr const char* k_iria_sheet_file = "Iria-sprite-sheet.png";
+
+	// Celda n de una hoja de columns x rows -> su rectángulo de UV (como
+	// sprite_sheet_uv de test_1, pero devolviendo el UvRect de Renderer3D).
+	luxel::UvRect sheet_cell(uint32_t cell, uint32_t columns, uint32_t rows)
+	{
+		const float step_u = 1.0f / static_cast<float>(columns);
+		const float step_v = 1.0f / static_cast<float>(rows);
+		const float col = static_cast<float>(cell % columns);
+		const float row = static_cast<float>(cell / columns);
+		return { { col * step_u, row * step_v }, { (col + 1.0f) * step_u, (row + 1.0f) * step_v } };
+	}
 
 	// Cámara: de lado, algo por encima y mirando un poco hacia abajo. Sigue a
 	// Iria en X con un retraso suave (ver update).
@@ -37,6 +59,12 @@ namespace
 	std::u8string to_u8(const std::string& s)
 	{
 		return { reinterpret_cast<const char8_t*>(s.data()), s.size() };
+	}
+
+	// Y al revés (state_label() da UTF-8 en char8_t; std::format quiere char).
+	std::string to_string(std::u8string_view s)
+	{
+		return { reinterpret_cast<const char*>(s.data()), s.size() };
 	}
 
 	// Textura del suelo: 2x2 baldosas de hierba en dos verdes (sRGB), con una
@@ -66,6 +94,7 @@ Game::Game(luxel::Device& device, luxel::Format color_format)
 	, m_r2d(device, color_format)
 	, m_cube(device, luxel::make_cube())
 	, m_sphere(device, luxel::make_sphere(0.5f, 16, 32))
+	, m_quad(device, luxel::make_quad(k_iria_sprite_size, k_iria_sprite_size))
 	, m_camera(50.0f, 16.0f, 9.0f, 0.1f, 200.0f)   // el aspecto se corrige en cada frame
 {
 	// Fuente del HUD (la misma que test_1). Sin ella el juego sigue, sin HUD.
@@ -104,7 +133,27 @@ Game::Game(luxel::Device& device, luxel::Format color_format)
 	m_leaves_material = m_r3d.create_material({ .base_color = { 0.25f, 0.60f, 0.25f, 1.0f } });
 	m_rock_material   = m_r3d.create_material({ .base_color = { 0.60f, 0.60f, 0.62f, 1.0f } });
 	m_prop_material   = m_r3d.create_material({ .base_color = { 0.85f, 0.55f, 0.40f, 1.0f } });
-	m_player_material = m_r3d.create_material({ .base_color = { 0.95f, 0.45f, 0.65f, 1.0f } });
+	// La sombra de Iria: una mancha oscura y aplastada en el suelo. En 2.5D es
+	// lo que dice a qué profundidad está (y a qué altura, al saltar: se encoge).
+	m_shadow_material = m_r3d.create_material({ .type = luxel::MaterialType::Unlit, .base_color = { 0.20f, 0.30f, 0.15f, 1.0f } });
+
+	// Iria: la hoja de sprites en un material Unlit (el dibujo ya trae su luz
+	// y su sombra) con recorte por alfa: lo transparente del PNG se descarta y
+	// no tapa lo de detrás. Sampler lineal con ClampToEdge: con Repeat, el
+	// filtrado del borde de una celda podría mezclar el borde opuesto de la hoja.
+	m_iria_sheet = load_png_texture(device, k_iria_sheet_file);
+	m_sprite_sampler = device.create_sampler({
+		.mag_filter     = luxel::SamplerFilter::Linear,
+		.min_filter     = luxel::SamplerFilter::Linear,
+		.address_mode_u = luxel::SamplerAddressMode::ClampToEdge,
+		.address_mode_v = luxel::SamplerAddressMode::ClampToEdge
+	});
+	m_iria_material = m_r3d.create_material({
+		.type         = luxel::MaterialType::Unlit,
+		.base_texture = m_iria_sheet.get(),   // nullptr si falta: un quad blanco (se ve que algo falla)
+		.sampler      = m_sprite_sampler.get(),
+		.alpha_cutoff = 0.5f
+	});
 
 	// Decorado OBJ: detrás del camino (z < 0) o delante (z > 0, tapa a Iria).
 	m_props.push_back({ load_obj_model(device, "suzanne.obj", 1.6f), { -8.0f, 0.0f, -2.2f }, 0.4f });
@@ -112,7 +161,7 @@ Game::Game(luxel::Device& device, luxel::Format color_format)
 	m_props.push_back({ load_obj_model(device, "cow.obj",     2.2f), { 14.0f, 0.0f,  2.6f }, -0.6f });
 
 	m_camera.set_rotation({ k_camera_pitch, 0.0f, 0.0f });
-	m_camera.set_position({ m_player.x, k_camera_height, k_camera_distance });
+	m_camera.set_position({ m_iria.x() * k_iria_scale, k_camera_height, k_camera_distance });
 }
 
 Game::~Game() = default;
@@ -122,18 +171,21 @@ void Game::update(float dt, const KeyboardState& keys)
 	using vitreum::KeyCode;
 	m_time += dt;
 
-	// Andar: X a izquierda/derecha y Z hacia el fondo/delante.
-	float dx = 0.0f;
+	// X, salto y animación: el controlador de Iria (en sus unidades: los
+	// límites del camino se le pasan divididos por k_iria_scale). Saltar es
+	// "pulsado este frame", no "mantenido": un salto por pulsación.
+	const IriaInput input{
+		.left  = keys.is_down(KeyCode::LeftArrow)  || keys.is_down(KeyCode::A),
+		.right = keys.is_down(KeyCode::RightArrow) || keys.is_down(KeyCode::D),
+		.jump  = keys.was_pressed(KeyCode::Space)
+	};
+	m_iria.update(dt, input, -k_walk_x / k_iria_scale, k_walk_x / k_iria_scale);
+
+	// Z: hacia el fondo o hacia la cámara (lo que el controlador 2D no tiene).
 	float dz = 0.0f;
-	if (keys.is_down(KeyCode::LeftArrow)  || keys.is_down(KeyCode::A)) { dx -= 1.0f; }
-	if (keys.is_down(KeyCode::RightArrow) || keys.is_down(KeyCode::D)) { dx += 1.0f; }
-	if (keys.is_down(KeyCode::UpArrow)    || keys.is_down(KeyCode::W)) { dz -= 1.0f; }   // hacia el fondo
-	if (keys.is_down(KeyCode::DownArrow)  || keys.is_down(KeyCode::S)) { dz += 1.0f; }   // hacia la cámara
-	m_player.x = std::clamp(m_player.x + dx * k_walk_speed * dt, -k_walk_x, k_walk_x);
-	m_player.z = std::clamp(m_player.z + dz * k_depth_speed * dt, -k_walk_z, k_walk_z);
-	if (dx != 0.0f) {
-		m_facing_right = dx > 0.0f;
-	}
+	if (keys.is_down(KeyCode::UpArrow)   || keys.is_down(KeyCode::W)) { dz -= 1.0f; }   // hacia el fondo
+	if (keys.is_down(KeyCode::DownArrow) || keys.is_down(KeyCode::S)) { dz += 1.0f; }   // hacia la cámara
+	m_iria_z = std::clamp(m_iria_z + dz * k_depth_speed * dt, -k_walk_z, k_walk_z);
 
 	// La cámara sigue a Iria en X con un retraso suave: cada frame recorre una
 	// fracción de lo que le falta. Con 1 - exp(-k * dt) esa fracción depende
@@ -141,7 +193,7 @@ void Game::update(float dt, const KeyboardState& keys)
 	// "0,1 por frame" fijo iría más pegada cuantos más frames por segundo).
 	const Vector3f camera = m_camera.position();
 	const float follow = 1.0f - std::exp(-k_camera_follow * dt);
-	m_camera.set_position({ camera.x + (m_player.x - camera.x) * follow, k_camera_height, k_camera_distance });
+	m_camera.set_position({ camera.x + (m_iria.x() * k_iria_scale - camera.x) * follow, k_camera_height, k_camera_distance });
 }
 
 void Game::ensure_depth(luxel::Size2D extent)
@@ -200,9 +252,27 @@ void Game::render(luxel::Frame& frame, luxel::Size2D extent)
 		}
 	}
 
-	// Iria (provisional, G1): un bloque de 0,6 x 1,5 x 0,3 de pie en el suelo.
-	m_r3d.submit(m_cube, Matrix4x4::translate({ m_player.x, 0.75f, m_player.z }) * Matrix4x4::scale({ 0.6f, 1.5f, 0.3f }),
-	             m_player_material);
+	// Iria (G2). El controlador da x y la altura del salto en sus unidades.
+	const float iria_x      = m_iria.x() * k_iria_scale;
+	const float iria_height = m_iria.height() * k_iria_scale;
+
+	// Su sombra: en el suelo (un pelín por encima, para no pelearse en la
+	// profundidad con él), más pequeña cuanto más alto salta.
+	const float shadow = 1.0f / (1.0f + 0.6f * iria_height);
+	m_r3d.submit(m_sphere, Matrix4x4::translate({ iria_x, 0.01f, m_iria_z }) * Matrix4x4::scale({ 0.9f * shadow, 0.02f, 0.35f * shadow }),
+	             m_shadow_material);
+
+	// El sprite: el quad está centrado, así que se sube medio quad para apoyar
+	// el borde de abajo de la celda (donde la hoja tiene los pies) en el
+	// suelo. La celda sale del controlador; mirando a la izquierda se cambian
+	// las U (espejo), NUNCA con una escala negativa: daría la vuelta a los
+	// triángulos y CullMode::Back los quitaría.
+	luxel::UvRect cell = sheet_cell(m_iria.cell(), k_iria_columns, k_iria_rows);
+	if (m_iria.facing_left()) {
+		std::swap(cell.min.x, cell.max.x);
+	}
+	m_r3d.submit(m_quad, Matrix4x4::translate({ iria_x, 0.5f * k_iria_sprite_size + iria_height, m_iria_z }),
+	             m_iria_material, cell);
 
 	m_r3d.end();
 	commands.end_rendering();
@@ -215,9 +285,9 @@ void Game::render(luxel::Frame& frame, luxel::Size2D extent)
 	m_r2d.begin_ui(frame, width, height);
 
 	const std::string lines[] = {
-		"Iria 2.5D (G1)   A/D o flechas: andar   W/S: fondo / delante",
-		std::format("Iria: x = {:.1f}  z = {:.1f}  mirando a la {}", m_player.x, m_player.z,
-		            m_facing_right ? "derecha" : "izquierda"),
+		"Iria 2.5D (G2)   A/D o flechas: correr   W/S: fondo / delante   espacio: saltar",
+		std::format("Iria: {}  x = {:.1f}  z = {:.1f}  mirando a la {}", to_string(m_iria.state_label()),
+		            m_iria.x() * k_iria_scale, m_iria_z, m_iria.facing_left() ? "izquierda" : "derecha"),
 		std::format("Renderer3D: {} objetos, {} draws", m_r3d.last_object_count(), m_r3d.last_draw_count()),
 	};
 	constexpr float k_size = 22.0f;

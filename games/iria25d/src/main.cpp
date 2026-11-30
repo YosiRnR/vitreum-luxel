@@ -51,7 +51,7 @@ namespace
 		// (que usa la swapchain en render) muere antes que ella, y ella antes
 		// que la ventana de cuyo HWND salió su surface.
 		vitreum::Window window;
-		if (!window.create({ "Iria 2.5D - A/D o flechas: andar, W/S: fondo", { 1280, 720 } })) {
+		if (!window.create({ "Iria 2.5D - A/D o flechas: correr, W/S: fondo, espacio: saltar", { 1280, 720 } })) {
 			throw std::runtime_error("No se pudo crear la ventana");
 		}
 		auto swapchain = device->create_swapchain({

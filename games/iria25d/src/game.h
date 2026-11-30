@@ -5,6 +5,7 @@
 #include <luxel/mesh.h>
 #include <luxel/renderer2d.h>
 #include <luxel/renderer3d.h>
+#include "iria_controller.h"
 #include "keyboard_state.h"
 #include "obj_model.h"
 #include <memory>
@@ -23,7 +24,10 @@
 // Ejes (los de luxel, R1c): +X derecha, +Y arriba, +Z hacia la cámara. El
 // suelo tiene su cara de arriba en y = 0.
 //
-// G1: Iria es todavía un bloque de color (el sprite llega en G2).
+// Iria (G2) es un sprite: un quad (make_quad) con la hoja de sprites en un
+// material Unlit con recorte por alfa, la celda de la animación con UvRect y
+// volteada al mirar a la izquierda. Su lógica (correr, saltar, qué celda) es
+// la de IriaController (de test_1); la profundidad en Z la lleva Game.
 class Game
 {
 public:
@@ -53,7 +57,11 @@ private:
 	luxel::MaterialHandle m_leaves_material;
 	luxel::MaterialHandle m_rock_material;
 	luxel::MaterialHandle m_prop_material;
-	luxel::MaterialHandle m_player_material;
+	luxel::Mesh m_quad;                          // el sprite de Iria
+	luxel::Ref<luxel::Texture> m_iria_sheet;     // vacío si falta el PNG (sale un quad blanco)
+	luxel::Ref<luxel::Sampler> m_sprite_sampler;
+	luxel::MaterialHandle m_iria_material;
+	luxel::MaterialHandle m_shadow_material;
 
 	// Decorado OBJ (suzanne, tetera, vaca): cada uno con su sitio en el mundo.
 	struct Prop
@@ -69,8 +77,9 @@ private:
 
 	luxel::Camera3D m_camera;
 
-	// Iria (provisional): solo su posición en el camino y hacia dónde mira.
-	luxel::math::Vector3f m_player{ 0.0f, 0.0f, 0.0f };
-	bool m_facing_right{ true };
+	// Iria: X, altura y animación las lleva el controlador (en sus unidades:
+	// ver k_iria_scale en game.cpp); la Z (profundidad), Game.
+	IriaController m_iria;
+	float m_iria_z{ 0.0f };
 	float m_time{ 0.0f };
 };
