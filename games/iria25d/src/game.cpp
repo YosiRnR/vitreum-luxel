@@ -16,13 +16,24 @@ namespace
 
 	constexpr luxel::Format k_depth_format = luxel::Format::D32_Float;   // D24S8 no existe en AMD
 
-	// El mundo: suelo de k_ground_length x k_ground_depth, centrado en el origen,
-	// con la cara de arriba en y = 0. Iria anda por x en [-k_walk_x, k_walk_x] y
-	// puede meterse un poco hacia el fondo o hacia delante (z en [-k_walk_z, k_walk_z]).
+	// El mundo: suelo de k_ground_length (centrado en x = 0) que va en Z de
+	// k_ground_back a k_ground_front, con la cara de arriba en y = 0. Iria anda
+	// por x en [-k_walk_x, k_walk_x] y puede meterse un poco hacia el fondo o
+	// hacia delante (z en [-k_walk_z, k_walk_z]).
+	// - Delante, z = 7: el borde queda fuera de la vista (con 5 se veía el
+	//   canto del suelo y el cielo por debajo).
+	// - Detrás, z = -20 (G3b): a más de k_fog_end de la cámara, así su borde
+	//   queda del todo dentro de la niebla y se funde con el fondo pintado.
 	constexpr float k_ground_length = 60.0f;
-	// 14 de fondo: el borde de delante (z = 7) queda ya fuera de la vista (con
-	// 10, se veía el canto del suelo y el cielo por debajo).
-	constexpr float k_ground_depth  = 14.0f;
+	constexpr float k_ground_front  = 7.0f;
+	constexpr float k_ground_back   = -20.0f;
+	constexpr float k_ground_depth  = k_ground_front - k_ground_back;
+	// Niebla (G3b), elegida a ojo con capturas: Iria (a ~10 de la cámara) sin
+	// niebla, los árboles del fondo un poco, el borde del suelo del todo.
+	// El color, el del fondo pintado cerca del horizonte (verde azulado claro).
+	constexpr luxel::math::Vector3f k_fog_color{ 0.75f, 0.86f, 0.82f };
+	constexpr float k_fog_start = 11.0f;
+	constexpr float k_fog_end   = 28.0f;
 	constexpr float k_walk_x        = 28.0f;
 	constexpr float k_walk_z        = 1.5f;
 
@@ -250,14 +261,21 @@ void Game::render(luxel::Frame& frame, luxel::Size2D extent)
 
 	// --- Pasada 2: el mundo, con profundidad, CARGANDO el fondo ---
 	commands.begin_rendering({ .clear = {}, .color_load = luxel::LoadOp::Load, .depth = m_depth.get() });
-	m_r3d.begin(frame, m_camera.view_proj_matrix(), {
+	// Con la cámara (para medir distancias) y niebla (G3b) del color del fondo
+	// cerca del horizonte: lo lejano se funde con el bosque pintado.
+	m_r3d.begin(frame, m_camera, {
 		.direction = { -0.4f, 1.0f, 0.6f },        // sol arriba a la izquierda, algo por delante
 		.color     = { 1.0f, 0.95f, 0.85f },
 		.ambient   = { 0.20f, 0.24f, 0.30f }       // el cielo da un ambiente azulado
+	}, {
+		.color = k_fog_color,
+		.start = k_fog_start,
+		.end   = k_fog_end
 	});
 
 	// Suelo: un cubo aplastado con la cara de arriba en y = 0.
-	m_r3d.submit(m_cube, Matrix4x4::translate({ 0.0f, -0.1f, 0.0f }) * Matrix4x4::scale({ k_ground_length, 0.2f, k_ground_depth }),
+	m_r3d.submit(m_cube, Matrix4x4::translate({ 0.0f, -0.1f, 0.5f * (k_ground_front + k_ground_back) })
+	                         * Matrix4x4::scale({ k_ground_length, 0.2f, k_ground_depth }),
 	             m_ground_material);
 
 	// Árboles al fondo (tronco + copa) y rocas delante, cada pocos metros.

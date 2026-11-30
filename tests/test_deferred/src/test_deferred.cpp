@@ -1567,6 +1567,7 @@ static void test_mip_levels();   // caso 39
 static void test_mip_generation(vitreum::Window& window);   // caso 40
 static void test_sampler_anisotropy(vitreum::Window& window);   // caso 41
 static void test_renderer3d_sprites(vitreum::Window& window);   // caso 42
+static void test_renderer3d_fog(vitreum::Window& window);   // caso 43
 
 int main()
 {
@@ -1630,6 +1631,7 @@ int main()
 	test_sampler_anisotropy(window);
 
 	test_renderer3d_sprites(window);
+	test_renderer3d_fog(window);
 
 	std::cout << (g_failures == 0 ? "\nTODO OK\n" : "\nHAY FALLOS\n");
 	return g_failures == 0 ? 0 : 1;
@@ -2080,6 +2082,73 @@ static void test_renderer3d_sprites(vitreum::Window& window)
 	r3d.end();
 	CHECK(r3d.last_object_count() == 4);
 	CHECK(r3d.last_draw_count() == 4);
+
+	cmd.end_rendering();
+	rig.end(*frame);
+	CHECK(rig.run_frame());
+}
+
+// 43. Renderer3D, G3b: niebla. begin con Camera3D valida la Fog antes de
+//     abrir el lote (si lanza, el siguiente begin funciona); apagada por
+//     defecto; y un lote con niebla (con objetos cerca y lejos) y otro con el
+//     begin antiguo (sin cámara, sin niebla) en el mismo frame, sin avisos de
+//     validación. El aspecto se comprueba a ojo en games/iria25d.
+static void test_renderer3d_fog(vitreum::Window& window)
+{
+	std::cout << "[43] Renderer3D: niebla (G3b)\n";
+	FrameRig rig(window);
+	const auto extent = rig.swapchain->extent();
+	auto depth = rig.device->create_texture({
+		.width = extent.width, .height = extent.height,
+		.format = luxel::Format::D32_Float,
+		.usage = luxel::TextureUsage::DepthAttachment
+	});
+	luxel::Renderer3D r3d(*rig.device, rig.swapchain->color_format(), luxel::Format::D32_Float);
+	luxel::Mesh cube(*rig.device, luxel::make_cube());
+	const luxel::MaterialHandle unlit = r3d.create_material({ .type = luxel::MaterialType::Unlit });
+
+	luxel::Camera3D camera(60.0f, static_cast<float>(extent.width), static_cast<float>(extent.height), 0.1f, 100.0f);
+	camera.set_position({ 0.0f, 0.0f, 5.0f });
+
+	auto* frame = rig.begin();
+	CHECK(frame != nullptr);
+	if (frame == nullptr) { return; }
+	auto& cmd = frame->commands();
+	cmd.begin_rendering({ .clear = {}, .depth = depth.get() });
+
+	auto rejects = [&](const luxel::Fog& fog) {
+		try { r3d.begin(*frame, camera, {}, fog); }
+		catch (const std::invalid_argument&) { return true; }
+		r3d.end();   // no debería llegar aquí: cerrar el lote para no estropear lo siguiente
+		return false;
+	};
+	constexpr float nan = std::numeric_limits<float>::quiet_NaN();
+	constexpr float inf = std::numeric_limits<float>::infinity();
+	CHECK(rejects({ .start = -1.0f, .end = 10.0f }));   // start negativo
+	CHECK(rejects({ .start = 10.0f, .end = 5.0f }));    // end < start
+	CHECK(rejects({ .start = 5.0f, .end = 5.0f }));     // rango vacío (y no es el "apagada" 0-0)
+	CHECK(rejects({ .start = nan, .end = 10.0f }));
+	CHECK(rejects({ .start = 0.0f, .end = inf }));
+	CHECK(rejects({ .color = { nan, 0.0f, 0.0f }, .start = 1.0f, .end = 10.0f }));
+
+	// Tras los rechazos no quedó ningún lote abierto: begin funciona. Con
+	// niebla: un cubo cerca (sin niebla) y otros cada vez más lejos.
+	r3d.begin(*frame, camera, {}, { .color = { 0.7f, 0.8f, 0.9f }, .start = 3.0f, .end = 30.0f });
+	for (int i = 0; i < 8; ++i) {
+		r3d.submit(cube, luxel::math::Matrix4x4::translate({ -2.0f + 0.6f * static_cast<float>(i), 0.0f, -5.0f * static_cast<float>(i) }),
+		           unlit);
+	}
+	r3d.end();
+	CHECK(r3d.last_draw_count() == 8);
+
+	// Apagada por defecto, y el begin antiguo (sin cámara) en el mismo frame.
+	r3d.begin(*frame, camera, {});
+	r3d.submit(cube, luxel::math::Matrix4x4::translate({ 0.0f, 1.5f, -3.0f }));
+	r3d.end();
+	r3d.begin(*frame, camera.view_proj_matrix(), {});
+	r3d.submit(cube, luxel::math::Matrix4x4::translate({ 0.0f, -1.5f, -3.0f }));
+	r3d.end();
+	CHECK(r3d.last_draw_count() == 1);
 
 	cmd.end_rendering();
 	rig.end(*frame);

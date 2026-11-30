@@ -52,11 +52,15 @@ float4x4 load_matrix(ByteAddressBuffer buffer, uint offset)
     return transpose(float4x4(c0, c1, c2, c3));
 }
 
+// world_pos (G3b): la posición en el MUNDO, para la niebla del PS; el
+// rasterizador la interpola y cada píxel recibe la suya. VS y PS casan salida
+// y entrada por la semántica (TEXCOORD1 en los dos PSInput).
 struct VSOutput
 {
-    float4 position : SV_Position;
-    float3 normal   : NORMAL;     // en el MUNDO; el PS la normaliza
-    float2 uv       : TEXCOORD0;  // ya multiplicada por el uv_scale del material
+    float4 position  : SV_Position;
+    float3 normal    : NORMAL;    // en el MUNDO; el PS la normaliza
+    float2 uv        : TEXCOORD0; // ya multiplicada por el uv_scale del material
+    float3 world_pos : TEXCOORD1; // posición en el mundo
 };
 
 VSOutput vs_main(uint id : SV_VertexID)
@@ -88,11 +92,14 @@ VSOutput vs_main(uint id : SV_VertexID)
     VSOutput output;
     // La matriz más interna se aplica primero: model lleva el vértice al mundo
     // y view_proj, del mundo al recorte (no hay MVP hecha en la CPU).
-    output.position = mul(view_proj, mul(model, float4(pos, 1.0)));
+    float4 position  = mul(model, float4(pos, 1.0));
+    output.position  = mul(view_proj, position);
+    output.world_pos = float3(position.xyz);
     // La normal es una dirección: solo la 3x3 (sin traslación). Sale con la
     // longitud que le dé la escala; el PS la normaliza.
-    output.normal   = mul((float3x3) normal_mat, normal);
-    output.uv       = uv * uv_scale;
+    output.normal    = mul((float3x3) normal_mat, normal);
+    output.uv        = uv * uv_scale;
+    
 
     // El trozo de textura de ESTE objeto (UvRect, G2): la UV ya escalada se
     // lleva a [min, max]:  uv' = min + uv * (max - min). Por defecto
@@ -104,6 +111,7 @@ VSOutput vs_main(uint id : SV_VertexID)
     const float2 uv_min = uv_rect.xy;
     const float2 uv_max = uv_rect.zw;
     output.uv = uv_min + output.uv * (uv_max - uv_min);
+   
     
     return output;
 }

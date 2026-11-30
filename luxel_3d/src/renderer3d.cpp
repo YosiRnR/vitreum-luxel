@@ -30,6 +30,9 @@ namespace luxel
 			std::array<float, 4>  light_dir;     //  64: HACIA la luz, normalizada (w sin usar)
 			std::array<float, 4>  light_color;   //  80: rgb lineal
 			std::array<float, 4>  ambient;       //  96: rgb lineal
+			std::array<float, 4>  camera_pos;    // 112: posición de la cámara en el mundo (G3b)
+			std::array<float, 4>  fog_color;     // 128: rgb lineal
+			std::array<float, 4>  fog_params;    // 144: x = start, y = 1 / (end - start) (0 = sin niebla)
 		};
 
 		// Iguales en todas las etapas y pipelines (las push constants son las
@@ -98,10 +101,13 @@ namespace luxel
 	Renderer3D::Renderer3D(Device& device, Format color_format, Format depth_format)
 		: m_device(&device)
 	{
-		static_assert(sizeof(FrameData) == 112, "FrameData: ver los shaders de luxel_3d");
+		static_assert(sizeof(FrameData) == 160, "FrameData: ver los shaders de luxel_3d");
 		static_assert(offsetof(FrameData, light_dir) == 64);
 		static_assert(offsetof(FrameData, light_color) == 80);
 		static_assert(offsetof(FrameData, ambient) == 96);
+		static_assert(offsetof(FrameData, camera_pos) == 112);
+		static_assert(offsetof(FrameData, fog_color) == 128);
+		static_assert(offsetof(FrameData, fog_params) == 144);
 		static_assert(sizeof(ObjectRecord) == 160, "ObjectRecord: ver los shaders de luxel_3d");
 		static_assert(offsetof(ObjectRecord, normal_matrix) == 64);
 		static_assert(offsetof(ObjectRecord, material_index) == 128);
@@ -219,8 +225,24 @@ namespace luxel
 		m_frame = &frame;
 		m_view_proj = view_proj;
 		m_light = light;
+		m_camera_position = {};
+		m_fog = {};   // sin la cámara, sin niebla
 		m_records.clear();
 		m_submissions.clear();
+	}
+
+	void Renderer3D::begin(Frame& frame, const Camera3D& camera, const DirectionalLight& light, const Fog& fog)
+	{
+		// Se valida ANTES de abrir el lote: si lanza, no queda nada a medias.
+		const bool finite = std::isfinite(fog.start) && std::isfinite(fog.end) && std::isfinite(fog.color.x)
+		                 && std::isfinite(fog.color.y) && std::isfinite(fog.color.z);
+		const bool off = fog.start == 0.0f && fog.end == 0.0f;
+		if (!finite || !(off || (fog.start >= 0.0f && fog.end > fog.start))) {
+			throw std::invalid_argument("Renderer3D::begin: niebla no válida (0 <= start < end, o las dos a 0 para apagarla)");
+		}
+		begin(frame, camera.view_proj_matrix(), light);
+		m_camera_position = camera.position();
+		m_fog = fog;
 	}
 
 	void Renderer3D::submit(const Mesh& mesh, const math::Matrix4x4& model, MaterialHandle material, const UvRect& uv_rect)
@@ -286,11 +308,19 @@ namespace luxel
 		// 2) Los datos del lote, una vez: luz y cámara, y la tabla de materiales.
 		const float light_length = m_light.direction.length();
 		const math::Vector3f light_dir = light_length > 0.0f ? m_light.direction * (1.0f / light_length) : math::Vector3f{};
+		// Niebla: se sube 1 / (end - start) ya calculado, así el PS hace
+		// saturate((d - start) * inv_range) sin dividir, y apagada es
+		// inv_range = 0 (la mezcla sale 0 siempre, sin un "if" en el shader).
+		const bool fog_on = m_fog.end > m_fog.start;
+		const float fog_inv_range = fog_on ? 1.0f / (m_fog.end - m_fog.start) : 0.0f;
 		const FrameData frame_data{
 			.view_proj   = m_view_proj.m,
 			.light_dir   = to_array(light_dir),
 			.light_color = to_array(m_light.color),
-			.ambient     = to_array(m_light.ambient)
+			.ambient     = to_array(m_light.ambient),
+			.camera_pos  = to_array(m_camera_position, 1.0f),
+			.fog_color   = { srgb_to_linear(m_fog.color.x), srgb_to_linear(m_fog.color.y), srgb_to_linear(m_fog.color.z), 0.0f },
+			.fog_params  = { m_fog.start, fog_inv_range, 0.0f, 0.0f }
 		};
 		const BufferAllocation frame_allocation = frame.allocate(std::as_bytes(std::span(&frame_data, 1)));
 		const BufferAllocation materials_allocation =

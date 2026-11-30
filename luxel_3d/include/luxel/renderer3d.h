@@ -1,5 +1,6 @@
 #pragma once
 
+#include <luxel/cameras.h>
 #include <luxel/device.h>
 #include <luxel/mesh.h>
 #include <luxel/sampler.h>
@@ -21,6 +22,24 @@ namespace luxel
 		math::Vector3f direction{ 0.5f, 1.0f, 0.7f };
 		math::Vector3f color{ 1.0f, 1.0f, 1.0f };
 		math::Vector3f ambient{ 0.1f, 0.1f, 0.1f };
+	};
+
+	// Niebla por distancia (G3b): cuanto más lejos de la cámara está un píxel,
+	// más se mezcla su color con el de la niebla.
+	//   color: sRGB, como base_color (el renderer lo pasa a lineal). Conviene
+	//          el del fondo cerca del horizonte: lo lejano se funde con él.
+	//   start: hasta esta distancia, nada de niebla.
+	//   end:   desde esta distancia, todo niebla. En medio, mezcla lineal.
+	// La distancia es la REAL en el mundo, de la cámara al píxel (no la
+	// profundidad del depth buffer: esa depende de hacia dónde mira la cámara
+	// y la niebla "giraría con la cabeza").
+	// Fog{} (start = end = 0) = apagada. Si no, 0 <= start < end y todo
+	// finito; si no, invalid_argument.
+	struct Fog
+	{
+		math::Vector3f color{ 0.8f, 0.85f, 0.9f };
+		float start{ 0.0f };
+		float end{ 0.0f };
 	};
 
 	// Tipo de material = qué pipeline (qué pixel shader) lo dibuja.
@@ -114,7 +133,12 @@ namespace luxel
 		uint32_t material_count() const noexcept { return static_cast<uint32_t>(m_materials.size()); }
 
 		// Abre un lote. logic_error si ya hay uno abierto.
+		// Sin la posición de la cámara no se puede medir la distancia: esta
+		// versión no tiene niebla.
 		void begin(Frame& frame, const math::Matrix4x4& view_proj, const DirectionalLight& light);
+		// Con la cámara (su view_proj y su posición) y, opcional, niebla (G3b).
+		// invalid_argument si la niebla no es válida (ver Fog), sin abrir el lote.
+		void begin(Frame& frame, const Camera3D& camera, const DirectionalLight& light, const Fog& fog = {});
 
 		// Acumula un objeto. La malla tiene que seguir viva hasta end() (se
 		// guarda un puntero). logic_error fuera de begin()/end();
@@ -177,6 +201,8 @@ namespace luxel
 		Frame* m_frame{ nullptr };              // != nullptr <=> hay un lote abierto
 		math::Matrix4x4 m_view_proj{};
 		DirectionalLight m_light{};
+		math::Vector3f m_camera_position{};     // para la distancia de la niebla
+		Fog m_fog{};
 		uint32_t m_last_object_count{ 0 };
 		uint32_t m_last_draw_count{ 0 };
 		uint32_t m_last_pipeline_bind_count{ 0 };

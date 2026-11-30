@@ -29,6 +29,9 @@ Texture2D<float4> bindless_textures[];
 static const uint k_frame_light_dir   = 64;   // float3: HACIA la luz, normalizada
 static const uint k_frame_light_color = 80;   // float3: lineal
 static const uint k_frame_ambient     = 96;   // float3: lineal
+static const uint k_frame_camera_pos  = 112;  // float3: la cámara en el mundo (G3b)
+static const uint k_frame_fog_color   = 128;  // float3: lineal
+static const uint k_frame_fog_params  = 144;  // float2: x = start, y = 1 / (end - start) (0 = sin niebla)
 
 // ObjectRecord (renderer3d.cpp).
 static const uint k_object_material_index = 128;
@@ -42,9 +45,10 @@ static const uint k_material_alpha_cutoff  = 32;   // float: 0 = sin recorte (G2
 
 struct PSInput
 {
-    float4 position : SV_Position;
-    float3 normal   : NORMAL;
-    float2 uv       : TEXCOORD0;   // ya escalada por el uv_scale del material
+    float4 position  : SV_Position;
+    float3 normal    : NORMAL;
+    float2 uv        : TEXCOORD0; // ya escalada por el uv_scale del material
+    float3 world_pos : TEXCOORD1; // posición en el mundo
 };
 
 float4 ps_main(PSInput input) : SV_Target
@@ -65,6 +69,9 @@ float4 ps_main(PSInput input) : SV_Target
     const float3 light_dir   = asfloat(frame.Load3(push_constants.frame_offset + k_frame_light_dir));
     const float3 light_color = asfloat(frame.Load3(push_constants.frame_offset + k_frame_light_color));
     const float3 ambient     = asfloat(frame.Load3(push_constants.frame_offset + k_frame_ambient));
+    const float3 cam_pos     = asfloat(frame.Load3(push_constants.frame_offset + k_frame_camera_pos));
+    const float3 fog_color   = asfloat(frame.Load3(push_constants.frame_offset + k_frame_fog_color));
+    const float2 fog_params  = asfloat(frame.Load2(push_constants.frame_offset + k_frame_fog_params));
 
     // Hay que normalizar: la interpolación acorta la normal y la escala la
     // estira o la encoge (el suelo, aplastado a 0,2 en Y, la recibe de largo 5
@@ -87,5 +94,17 @@ float4 ps_main(PSInput input) : SV_Target
     if (albedo.a < material_cutoff)
         discard;
 
-    return float4(albedo.rgb * lighting, albedo.a);
+    // Niebla (G3b): d = distancia REAL del píxel a la cámara (calculada aquí
+    // con la posición interpolada: interpolar la distancia de los vértices
+    // estaría mal en triángulos grandes como el suelo), f = saturate((d -
+    // start) * inv_range) (0 sin niebla, 1 toda; inv_range = 0 = apagada) y
+    // se mezcla el color YA iluminado: la niebla tapa también su luz.
+    float3 lighted_color = albedo.rgb * lighting;
+    
+    float d = length(input.world_pos - cam_pos);
+    float f = saturate((d - fog_params.x) * fog_params.y);
+    
+    float3 final_color = lerp(lighted_color, fog_color, f);
+
+    return float4(final_color, albedo.a);
 }
