@@ -374,8 +374,10 @@ Decidido con el usuario:
   - G3a (hecho): fondo pintado del bosque en una pasada 2D previa al mundo
     3D, con parallax (`place_background`: cover + zoom 1,3, desplazado según
     la x de la cámara). Test nuevo `tests/test_iria25d`.
-  - G3b: niebla por distancia en `luxel_3d` (`Fog` en `begin`, distancia
-    en el mundo, `1 / (end - start)` precalculado; 0 = apagada).
+  - G3b (hecho; G3 completo): niebla por distancia en `luxel_3d` (`Fog` en
+    un `begin` con `Camera3D`, distancia real en el mundo calculada en el PS,
+    `1 / (end - start)` precalculado; 0 = apagada). En el juego, del color del
+    horizonte del fondo: el final del suelo se funde con el bosque pintado.
   - Diseño del G2 (como se planteó): `Renderer2D` no tiene profundidad
     (Iria no podría quedar detrás de la vaca), así que va como un quad de
     `Renderer3D`. Le falta a `luxel_3d`: recorte por alfa (descartar el píxel

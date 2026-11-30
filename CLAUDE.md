@@ -1072,10 +1072,23 @@ Este proyecto es para APRENDER, no para conseguir código rápido. Eres mi tutor
   vertical. Proyecto nuevo `tests/test_iria25d` (lógica del juego sin GPU;
   compila `parallax.cpp`): 4 casos (por el alto, por el ancho, zoom y
   recorte, 10.000 tamaños al azar que siempre cubren sin deformar).
-  Siguiente: G3b, niebla por distancia en `luxel_3d` (diseño acordado:
-  `Fog { color sRGB, start, end }` opcional en `begin`; se sube
-  `1 / (end - start)`, 0 = apagada; el VS saca la posición en el mundo y los
-  PS mezclan; color de niebla = el del horizonte del fondo).
+  G3b hecho (G3 completo; los shaders los escribió el usuario): niebla por
+  distancia en `luxel_3d`. `Fog { color sRGB, start, end }` (`Fog{}` = 0-0 =
+  apagada; si no, 0 <= start < end y finitos, o `invalid_argument` ANTES de
+  abrir el lote) en un `begin(frame, Camera3D, luz, niebla = {})` nuevo (la
+  cámara da `view_proj` y su posición); el `begin` antiguo sigue, sin niebla.
+  `FrameData` 160 bytes: `camera_pos` 112, `fog_color` (lineal) 128,
+  `fog_params` 144 (`start`, `1 / (end - start)`; 0 = apagada, sin `if`).
+  VS: `world_pos` (`TEXCOORD1`, `model * pos` reutilizado para `view_proj`).
+  PS Lit/Unlit: `d = length(world_pos - cámara)` EN EL PS (interpolar la
+  distancia de los vértices falla en triángulos grandes como el suelo),
+  `f = saturate((d - start) * inv_range)`, `lerp` sobre el color ya
+  iluminado. Distancia real y no la del depth buffer: esa es a lo largo del
+  eje de la cámara (la niebla giraría con ella) y no es lineal. Juego: niebla
+  (0,75, 0,86, 0,82) de 11 a 28 y suelo hasta z = -20 (su borde, del todo en
+  niebla). Queda una línea suave donde la bruma toca el fondo pintado (se
+  podría tapar con una franja de bruma en el fondo). Test 43 de
+  `test_deferred` (validación, lote con niebla, apagada y `begin` antiguo).
   Visto: Visual Studio dejó `.vs/CMakeWorkspaceSettings.json` con
   `"enableCMake": false` (sin configuraciones ni objetivos); se arregla con VS
   cerrado borrando `.vs` (es solo estado del IDE) o poniéndolo a `true`.
