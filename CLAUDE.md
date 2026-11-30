@@ -1022,6 +1022,27 @@ Este proyecto es para APRENDER, no para conseguir código rápido. Eres mi tutor
   `wait_events` minimizada, `dt` con tope de 50 ms, `update` antes de dibujar,
   sin dibujar si `begin_frame` da `nullptr` y `keyboard.end_frame()` SIEMPRE
   (con un `continue` sin frame se saltaba y un `was_pressed` contaba doble).
+  G2a hecho (en `luxel_3d`; los shaders y `make_quad` los escribió el usuario):
+  `MaterialDescriptor::alpha_cutoff` (0 = apagado; fuera de [0, 1] o NaN ->
+  `invalid_argument` sin tocar la tabla) y `UvRect { min, max }` (por defecto
+  (0,0)-(1,1)) como cuarto parámetro opcional de `submit` (`invalid_argument`
+  si no es finito). `MaterialRecord` 48 bytes (`alpha_cutoff` en 32) y
+  `ObjectRecord` 160 (`uv_rect` en 144). PS Lit/Unlit: `discard` si el alfa
+  FINAL (textura * color) es menor que el umbral (con 0 nunca; un
+  `base_color.a` que baja hace desaparecer el objeto). VS:
+  `uv' = min + uv * (max - min)` DESPUÉS de `uv_scale` (con escala > 1 se
+  saldría a las celdas vecinas); `min.x > max.x` = espejo horizontal (no
+  voltear con escala negativa: invierte los triángulos y `Back` los quita).
+  `make_quad(ancho, alto)`: plano XY mirando a +Z, UV (0,0) arriba a la
+  izquierda. Trampa vista: `dxc` (vulkan1.3) traduce `discard` a
+  `OpDemoteToHelperInvocation` (el hilo sigue para las derivadas del grupo
+  2x2) y exige la feature `shaderDemoteToHelperInvocation`, ahora en
+  `k_features13`; sin ella los tests daban TODO OK pero la validación
+  soltaba errores (mirar SIEMPRE la salida). Pendiente: con `discard` en
+  todos los PS el driver puede apagar el early-Z; si pesa, un pipeline aparte
+  para los materiales recortados. Tests: `test_renderer3d` 19 (`make_quad`),
+  `test_deferred` 42 (validación y un lote con celdas y una volteada) y 37/38
+  con los tamaños nuevos.
   Visto: Visual Studio dejó `.vs/CMakeWorkspaceSettings.json` con
   `"enableCMake": false` (sin configuraciones ni objetivos); se arregla con VS
   cerrado borrando `.vs` (es solo estado del IDE) o poniéndolo a `true`.

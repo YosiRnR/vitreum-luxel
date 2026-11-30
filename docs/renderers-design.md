@@ -363,6 +363,12 @@ Decidido con el usuario:
     del hito M de decorado a distintas Z, Iria provisional como un bloque,
     cámara que la sigue con un retraso independiente de los FPS y HUD. El
     bucle principal (`main.cpp`) lo escribió el usuario.
+  - G2a (hecho): en `luxel_3d`, `alpha_cutoff` en el material (descartar
+    por alfa final, con `shaderDemoteToHelperInvocation`), `UvRect` por
+    envío (celda de una hoja; `min.x > max.x` voltea) y `make_quad`.
+    Pendiente: un pipeline aparte para los recortados si el early-Z
+    perdido llega a notarse.
+  - G2b: Iria como sprite en el juego (lo que sigue de este punto).
   - G2: Iria como sprite en el mundo 3D. `Renderer2D` no tiene profundidad
     (Iria no podría quedar detrás de la vaca), así que va como un quad de
     `Renderer3D`. Le falta a `luxel_3d`: recorte por alfa (descartar el píxel
