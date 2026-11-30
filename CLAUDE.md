@@ -1043,6 +1043,22 @@ Este proyecto es para APRENDER, no para conseguir código rápido. Eres mi tutor
   para los materiales recortados. Tests: `test_renderer3d` 19 (`make_quad`),
   `test_deferred` 42 (validación y un lote con celdas y una volteada) y 37/38
   con los tamaños nuevos.
+  G2b hecho (asistente; G2 completo): Iria es un sprite. `src/image_loading.*`
+  (`load_png_texture`: `stb_image` con su `STB_IMAGE_IMPLEMENTATION` propio
+  del ejecutable, RGBA8 sRGB sin mipmaps; Ref vacío y aviso si falta).
+  `Game`: `make_quad(2,6, 2,6)` con `Iria-sprite-sheet.png` en un material
+  `Unlit` con `alpha_cutoff` 0,5 y sampler lineal `ClampToEdge`; la celda
+  con `sheet_cell` -> `UvRect`, intercambiando las U al mirar a la izquierda;
+  el quad se sube medio lado (pies en el borde de abajo de la celda) más la
+  altura del salto. La lógica es `IriaController` de `test_1` (correr,
+  quieta, saltar con espacio, celda por estado) con sus unidades pasadas al
+  mundo por `k_iria_scale` = 2,6 / 0,9; la Z (W/S o flechas arriba/abajo) la
+  lleva `Game`; la cámara sigue su x. Sombra: esfera aplastada `Unlit`
+  oscura en y = 0,01 que encoge al saltar (en 2.5D dice la profundidad).
+  Comprobado con capturas: sin fondo negro, detrás de la vaca (z 2,6) y
+  delante de los árboles, volteada al ir a la izquierda y más grande al
+  acercarse. Pendiente: moverse solo en Z no anima la carrera (el
+  controlador solo mira izquierda/derecha); bordes del recorte algo duros.
   Visto: Visual Studio dejó `.vs/CMakeWorkspaceSettings.json` con
   `"enableCMake": false` (sin configuraciones ni objetivos); se arregla con VS
   cerrado borrando `.vs` (es solo estado del IDE) o poniéndolo a `true`.

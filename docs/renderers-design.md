@@ -368,8 +368,10 @@ Decidido con el usuario:
     envío (celda de una hoja; `min.x > max.x` voltea) y `make_quad`.
     Pendiente: un pipeline aparte para los recortados si el early-Z
     perdido llega a notarse.
-  - G2b: Iria como sprite en el juego (lo que sigue de este punto).
-  - G2: Iria como sprite en el mundo 3D. `Renderer2D` no tiene profundidad
+  - G2b (hecho; G2 completo): Iria como sprite en el juego, con lo que
+    sigue. Comprobado con capturas: recortada, detrás de la vaca y delante
+    de los árboles, volteada y con una sombra que dice su profundidad.
+  - Diseño del G2 (como se planteó): `Renderer2D` no tiene profundidad
     (Iria no podría quedar detrás de la vaca), así que va como un quad de
     `Renderer3D`. Le falta a `luxel_3d`: recorte por alfa (descartar el píxel
     si alfa < umbral; sin ordenar nada, a diferencia de la transparencia de
