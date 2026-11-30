@@ -221,6 +221,14 @@ Pasos del hito 8, sub-asignación de memoria (completo, 8a-8e). Decisión: asign
   - Hilos: el asignador **no es seguro entre hilos**, a propósito. No tendría sentido protegerlo solo a él mientras `submit_immediate` (pool de comandos y cola compartidos) sea monohilo, y hoy crear recursos y vaciar la `DeletionQueue` ocurren en el hilo de render. Plan para cuando haya carga multihilo: un mutex en el asignador (vector de bloques, `allocate`, `trim`, `block_count`) y otro en cada bloque (su `FreeListAllocator`), con el orden siempre asignador, luego bloque; la liberación solo toma el del bloque, así que no hay interbloqueo. Escrito también en `vulkan_memory_allocator.h`.
   - Tests 17-22 de `test_deferred`: bloque, asignador, device, 5000 buffers, `trim` y subida grande.
 
+Pasos del hito 9, mipmaps y anisotropía (completo, 9a-9d). Motivo: sin mipmaps, una textura vista de lejos se muestrea en un único punto por píxel y el detalle fino (juntas de baldosas) se convierte en moiré que baila al moverse.
+
+- **9a. API y validación (hecho).** `max_mip_levels(ancho, alto)` pública y `constexpr` (`std::bit_width` del lado largo) y `k_full_mip_chain` (0). `mip_levels` de 1 al máximo o la cadena completa, solo con `Sampled`; `initial_data` es solo el nivel 0. `create_texture` resuelve `k_full_mip_chain` antes de crear la textura. Sampler: `mip_filter` y `maxLod = vk::LodClampNone` (con 0, lo que había, nunca se habrían usado los niveles).
+- **9b. Generación en la GPU (hecho).** Imagen con `eTransferSrc` además; el formato debe admitir `eBlitSrc | eBlitDst | eSampledImageFilterLinear`. Tras copiar el nivel 0 (todos los niveles en `TransferDst`), por cada nivel: el anterior a `TransferSrc` (escritura de transferencia -> lectura de transferencia), `blitImage2` lineal a la mitad, el anterior a `ShaderReadOnly`; el último nivel, al acabar, desde `TransferDst`. En D3D12 no existe el blit (se genera con un compute shader) y en OpenGL basta `glGenerateMipmap`: por eso no aparece en la API.
+- **9c. Anisotropía (hecho).** Feature `samplerAnisotropy` en la tabla `k_features10` (`PhysicalDeviceFeatures2::features`); `SamplerDescriptor::max_anisotropy` (1 = apagada, < 1 o NaN se rechaza) recortada a `maxSamplerAnisotropy`. Con mipmaps el nivel se elige por el lado largo de la huella del píxel en la textura; en un suelo de canto sale borroso, y la anisotropía toma varias muestras a lo largo con un nivel más nítido.
+- **9d. Comprobación (hecho).** `test_deferred` 39-41 sin avisos (la validación caza barreras y layouts, no el contenido de los niveles); a ojo en `test_1` con la tecla M (sin mipmaps / trilineal / + anisotropía x16).
+- Pendiente: subir niveles ya calculados (texturas comprimidas o mipmaps hechos fuera) y generar mipmaps de texturas que no sean RGBA8.
+
 Al cerrar cada hito: ejecutar con validación sin avisos y repasar en papel cómo sería cada función nueva en D3D12 y en OpenGL.
 
 ## Decisiones abiertas

@@ -885,11 +885,42 @@ Este proyecto es para APRENDER, no para conseguir código rápido. Eres mi tutor
   `uv_scale` 7), materiales en el anillo y un "sol" `Unlit` en la dirección de
   la luz (enviado el primero: el orden lo deja tras los Lit). Visto: a lo lejos
   las baldosas hacen dientes (sin mipmaps).
-  Siguiente: por decidir (R6, capa de motor, o antes T6 de `docs/ttf-design.md`:
-  kerning con `kern`, quizá `OS/2` para las métricas de línea). Candidatos
-  sueltos de 3D: mipmaps, cargar mallas de fichero, transparencia, sombras.
   Aparcado: más widgets (casillas, deslizadores, menús...) cuando los pida el
   editor.
+- Hecho (hito 9 del RHI, mipmaps y anisotropía, 9a-9d; `max_mip_levels` y
+  `record_mip_generation` los escribió el usuario): `texture.h`:
+  `max_mip_levels(ancho, alto)` (`constexpr`, `std::bit_width` del lado largo; 0
+  si un lado es 0; ternario en vez de `std::max` por la macro `max` de
+  `<windows.h>` en una cabecera pública) y `k_full_mip_chain` (0). `mip_levels`:
+  1 por defecto, de 1 al máximo o la cadena completa, solo con `Sampled`
+  (profundidad: 1); `initial_data` es solo el nivel 0; `create_texture` resuelve
+  `k_full_mip_chain` (`Texture::mip_levels()` nunca es 0) y exige `eBlitSrc |
+  eBlitDst | eSampledImageFilterLinear` del formato si hay más de un nivel.
+  `VulkanTexture`: con mipmaps la imagen lleva también `eTransferSrc`; la
+  primera barrera de la subida cubre todos los niveles y, tras copiar el 0,
+  `record_mip_generation` (`luxel/src/backends/vulkan/vulkan_mipmaps.*`, con
+  `mip_extent` y `mip_level_barrier`): por nivel, el anterior
+  TransferDst -> TransferSrc (escritura -> lectura de transferencia),
+  `blitImage2` lineal a la mitad y el anterior a ShaderReadOnly; el último, su
+  barrera tras el bucle. En D3D12 no hay blit (compute shader); en OpenGL,
+  `glGenerateMipmap`: por eso es del backend. Sampler: `mip_filter` (por
+  defecto `Linear`, trilineal), `maxLod = vk::LodClampNone` (antes 0: los
+  mipmaps no se habrían usado nunca) y `max_anisotropy` (1 = apagada;
+  `invalid_argument` si < 1 o NaN, con `!(x >= 1)`; recortada a
+  `maxSamplerAnisotropy`); feature `samplerAnisotropy` exigida en la nueva
+  tabla `k_features10` (`PhysicalDeviceFeatures2::features`). Tests de
+  `test_deferred`: 16 actualizado, 39 (`max_mip_levels`, reglas, samplers), 40
+  (texturas cuadradas, no cuadradas, sRGB, cadena parcial y BGRA dibujadas cada
+  vez más pequeñas, sin avisos) y 41 (anisotropía). La validación caza barreras
+  y layouts, no el contenido: este se comprobó a ojo. `test_1`: suelo de 64x64
+  con baldosas de 32 px y junta de 2 px, sin y con mipmaps; tecla M: sin
+  mipmaps (moiré que baila) / trilineal (quieto pero borroso pronto) / + anisotropía
+  x16 (nítido mucho más lejos). Lo que más se nota: la cara lateral del suelo
+  (0,2 de alto con la UV repetida 7 veces: huella muy alargada), rayas sin
+  mipmaps, mancha borrosa con trilineal y rayas limpias con anisotropía.
+  Siguiente: por decidir. Candidatos: cargar mallas de fichero (lector propio de
+  OBJ o glTF con JSON hecho a mano; el usuario ya usó glTF con cgltf), R6 (capa
+  de motor), T6 de `docs/ttf-design.md` (kerning), transparencia y sombras en 3D.
 - Entorno de compilación (para el asistente): desde Git Bash, cargar
   `vcvars64.bat` de VS 2026 (`C:\Program Files\Microsoft Visual Studio\18\Insiders\VC\Auxiliary\Build`)
   y `cmake --build out/build/clangcl-debug`. No hay presets de build, solo de
