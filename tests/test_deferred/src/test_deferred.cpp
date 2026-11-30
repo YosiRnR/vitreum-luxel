@@ -14,6 +14,8 @@
 #include "backends/vulkan/vulkan_frame_allocator.h"
 #include "backends/vulkan/vulkan_memory_allocator.h"
 #include "backends/vulkan/vulkan_memory_block.h"
+#include "texture_validation.h"
+#include "backends/vulkan/vulkan_mipmaps.h"
 #include <stdexcept>
 #include <iostream>
 #include <utility>
@@ -23,6 +25,7 @@
 #include <vector>
 #include <span>
 #include <array>
+#include <limits>
 #include "shader_vs_spv.h"
 #include "shader_ps_spv.h"
 
@@ -575,7 +578,7 @@ static void test_texture_invalid_descriptors()
 	d = valid;      d.usage = luxel::TextureUsage::None; CHECK(throws(d)); // sin uso
 	d = valid;      d.width = 8;                       CHECK(throws(d));   // datos != 8*4*4
 	d = valid;      d.initial_data = {};               CHECK(throws(d));   // sin datos (por ahora)
-	d = valid;      d.mip_levels = 2;                  CHECK(throws(d));   // solo 1 mip por ahora
+	d = valid;      d.mip_levels = 4;                  CHECK(throws(d));   // 4x4 solo tiene 3 niveles (hito 9)
 
 	CHECK(!throws(valid));
 	CHECK(device->ref_count() == 1);   // ni los fallos ni la textura valida retienen el device
@@ -1560,6 +1563,9 @@ static void test_two_passes_load(vitreum::Window& window)
 static void test_mesh();   // caso 36, definido al final
 static void test_renderer3d(vitreum::Window& window);   // caso 37
 static void test_renderer3d_materials(vitreum::Window& window);   // caso 38
+static void test_mip_levels();   // caso 39
+static void test_mip_generation(vitreum::Window& window);   // caso 40
+static void test_sampler_anisotropy(vitreum::Window& window);   // caso 41
 
 int main()
 {
@@ -1617,6 +1623,10 @@ int main()
 	test_mesh();
 	test_renderer3d(window);
 	test_renderer3d_materials(window);
+
+	test_mip_levels();
+	test_mip_generation(window);
+	test_sampler_anisotropy(window);
 
 	std::cout << (g_failures == 0 ? "\nTODO OK\n" : "\nHAY FALLOS\n");
 	return g_failures == 0 ? 0 : 1;
@@ -1810,5 +1820,171 @@ static void test_renderer3d_materials(vitreum::Window& window)
 	// La textura y el sampler pueden soltarse: el material guarda sus Ref.
 	checker = {};
 	nearest = {};
+	CHECK(rig.run_frame());
+}
+
+// 39. Mipmaps, parte sin GPU (hito 9a): max_mip_levels y las reglas de
+//     validate_texture_descriptor con mip_levels; un sampler con mip_filter
+//     Nearest y Linear se crea sin avisos.
+static void test_mip_levels()
+{
+	std::cout << "[39] mipmaps: max_mip_levels y validación\n";
+
+	// Cadena completa: hasta que los DOS lados valen 1 (manda el largo).
+	CHECK(luxel::max_mip_levels(1, 1) == 1);
+	CHECK(luxel::max_mip_levels(2, 2) == 2);
+	CHECK(luxel::max_mip_levels(3, 3) == 2);          // 3x3, 1x1
+	CHECK(luxel::max_mip_levels(4, 4) == 3);
+	CHECK(luxel::max_mip_levels(64, 64) == 7);
+	CHECK(luxel::max_mip_levels(8, 2) == 4);          // 8x2, 4x1, 2x1, 1x1
+	CHECK(luxel::max_mip_levels(300, 7) == 9);        // 300, 150, 75, 37, 18, 9, 4, 2, 1
+	CHECK(luxel::max_mip_levels(7, 300) == 9);        // igual girada
+	CHECK(luxel::max_mip_levels(1, 256) == 9);
+	CHECK(luxel::max_mip_levels(255, 1) == 8);        // justo antes de una potencia de 2
+	CHECK(luxel::max_mip_levels(4096, 4096) == 13);
+	CHECK(luxel::max_mip_levels(UINT32_MAX, 1) == 32);
+	CHECK(luxel::max_mip_levels(0, 5) == 0);          // sin textura, sin niveles
+	CHECK(luxel::max_mip_levels(5, 0) == 0);
+
+	// Reglas de la API (sin GPU).
+	const auto data = make_texture_data(4, 4);
+	const luxel::TextureDescriptor color{
+		.width = 4, .height = 4,
+		.format = luxel::Format::R8G8B8A8_UNorm,
+		.usage = luxel::TextureUsage::Sampled,
+		.initial_data = data
+	};
+	const luxel::TextureDescriptor depth{
+		.width = 4, .height = 4,
+		.format = luxel::Format::D32_Float,
+		.usage = luxel::TextureUsage::DepthAttachment
+	};
+	auto valid = [](luxel::TextureDescriptor desc) {
+		try { luxel::validate_texture_descriptor(desc); } catch (const std::exception&) { return false; }
+		return true;
+	};
+	auto c = color;
+	c.mip_levels = 3;                        CHECK(valid(c));    // 4x4, 2x2, 1x1
+	c.mip_levels = 2;                        CHECK(valid(c));    // la cadena no tiene que ser completa
+	c.mip_levels = luxel::k_full_mip_chain;  CHECK(valid(c));
+	c.mip_levels = 4;                        CHECK(!valid(c));   // no hay nivel 3 en una de 4x4
+	auto d = depth;
+	CHECK(valid(d));
+	d.mip_levels = 2;                        CHECK(!valid(d));
+	d.mip_levels = luxel::k_full_mip_chain;  CHECK(!valid(d));   // profundidad: siempre 1
+
+	// Los samplers con cualquier mip_filter (y maxLod sin límite).
+	auto device = make_device();
+	auto nearest = device->create_sampler({ .mip_filter = luxel::SamplerFilter::Nearest });
+	auto linear = device->create_sampler({ .mip_filter = luxel::SamplerFilter::Linear });
+	CHECK(nearest->bindless_index() != 0 && linear->bindless_index() != 0);
+	CHECK(nearest->sampler_desc().mip_filter == luxel::SamplerFilter::Nearest);
+}
+
+// 40. Mipmaps en la GPU (hito 9b): texturas con varios niveles (cuadrada,
+//     no cuadrada, sRGB, cadena parcial) se crean con el número real de
+//     niveles y se dibujan PEQUEÑAS (el sampler baja a los niveles altos)
+//     sin avisos de validación: si algún nivel no acaba en ShaderReadOnly, la
+//     validación protesta al dibujar.
+static void test_mip_generation(vitreum::Window& window)
+{
+	std::cout << "[40] mipmaps: generación con blits y dibujo\n";
+
+	CHECK(luxel::vulkan::mip_extent(300, 0) == 300);
+	CHECK(luxel::vulkan::mip_extent(300, 3) == 37);
+	CHECK(luxel::vulkan::mip_extent(7, 3) == 1);
+	CHECK(luxel::vulkan::mip_extent(1, 40) == 1);
+
+	FrameRig rig(window);
+	struct Case { uint32_t w, h, mips, expected; luxel::Format format; };
+	const Case cases[] = {
+		{ 64, 64, luxel::k_full_mip_chain, 7, luxel::Format::R8G8B8A8_UNorm },
+		{ 300, 7, luxel::k_full_mip_chain, 9, luxel::Format::R8G8B8A8_UNorm },
+		{ 7, 300, luxel::k_full_mip_chain, 9, luxel::Format::R8G8B8A8_SRGB },
+		{ 64, 64, 3, 3, luxel::Format::R8G8B8A8_SRGB },              // cadena parcial
+		{ 2, 2, luxel::k_full_mip_chain, 2, luxel::Format::B8G8R8A8_UNorm },
+	};
+	std::vector<luxel::Ref<luxel::Texture>> textures;
+	for (const Case& c : cases) {
+		const auto data = make_texture_data(c.w, c.h);
+		auto texture = rig.device->create_texture({
+			.width = c.w, .height = c.h,
+			.format = c.format,
+			.usage = luxel::TextureUsage::Sampled,
+			.mip_levels = c.mips,
+			.initial_data = data
+		});
+		CHECK(texture->mip_levels() == c.expected);
+		CHECK(texture->bindless_index() != 0);
+		textures.push_back(texture);
+	}
+
+	// Dibujarlas de varios tamaños, del normal a casi nada: el sampler recorre
+	// todos los niveles.
+	luxel::Renderer2D r2d(*rig.device, rig.swapchain->color_format());
+	for (int frame_number = 0; frame_number < 3; ++frame_number)
+	{
+		auto* frame = rig.begin();
+		if (frame == nullptr) { continue; }
+		frame->commands().begin_rendering({ .clear = { 0.0f, 0.0f, 0.0f, 1.0f } });
+		r2d.begin(*frame, luxel::math::Matrix4x4::Identity());
+		float x = -0.9f;
+		for (const auto& texture : textures) {
+			for (float size = 0.4f; size > 0.001f; size *= 0.5f) {
+				r2d.draw_quad({ .position = { x, 0.0f }, .size = { size, size }, .texture = texture.get() });
+			}
+			x += 0.4f;
+		}
+		r2d.end();
+		frame->commands().end_rendering();
+		rig.end(*frame);
+	}
+	CHECK(rig.run_frame());
+}
+
+// 41. Anisotropía (hito 9c): max_anisotropy < 1 o NaN se rechaza; 1 (apagada),
+//     16 y uno exagerado (se recorta al límite de la GPU) se crean y se usan
+//     para dibujar una textura con mipmaps sin avisos de validación.
+static void test_sampler_anisotropy(vitreum::Window& window)
+{
+	std::cout << "[41] samplers con anisotropía\n";
+	FrameRig rig(window);
+
+	auto throws = [&](float anisotropy) {
+		try { rig.device->create_sampler({ .max_anisotropy = anisotropy }); }
+		catch (const std::invalid_argument&) { return true; }
+		return false;
+	};
+	CHECK(throws(0.0f));
+	CHECK(throws(0.5f));
+	CHECK(throws(-4.0f));
+	CHECK(throws(std::numeric_limits<float>::quiet_NaN()));
+	CHECK(!throws(1.0f));
+
+	auto aniso = rig.device->create_sampler({ .max_anisotropy = 16.0f });
+	auto huge = rig.device->create_sampler({ .max_anisotropy = 1000.0f });   // se recorta, no falla
+	CHECK(aniso->sampler_desc().max_anisotropy == 16.0f);
+
+	const auto data = make_texture_data(64, 64);
+	auto texture = rig.device->create_texture({
+		.width = 64, .height = 64,
+		.format = luxel::Format::R8G8B8A8_SRGB,
+		.usage = luxel::TextureUsage::Sampled,
+		.mip_levels = luxel::k_full_mip_chain,
+		.initial_data = data
+	});
+
+	luxel::Renderer2D r2d(*rig.device, rig.swapchain->color_format());
+	auto* frame = rig.begin();
+	CHECK(frame != nullptr);
+	if (frame == nullptr) { return; }
+	frame->commands().begin_rendering({ .clear = { 0.0f, 0.0f, 0.0f, 1.0f } });
+	r2d.begin(*frame, luxel::math::Matrix4x4::Identity());
+	// Quads muy estrechos: la textura se ve "aplastada" en un eje.
+	r2d.draw_quad({ .position = { -0.5f, 0.0f }, .size = { 1.0f, 0.02f }, .texture = texture.get(), .sampler = aniso.get() });
+	r2d.draw_quad({ .position = {  0.5f, 0.0f }, .size = { 1.0f, 0.02f }, .texture = texture.get(), .sampler = huge.get() });
+	r2d.end();
+	frame->commands().end_rendering();
+	rig.end(*frame);
 	CHECK(rig.run_frame());
 }

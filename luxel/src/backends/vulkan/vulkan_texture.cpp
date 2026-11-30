@@ -4,6 +4,7 @@
 #include "vulkan_common.h"
 #include "vulkan_device.h"
 #include "vulkan_format.h"
+#include "vulkan_mipmaps.h"
 #include "vulkan_staging_buffer.h"
 #include "vulkan_texture_usage.h"
 #include <span>
@@ -19,7 +20,12 @@ namespace luxel::vulkan
 		, m_ref_device(vk_device)
 		, m_bindless_table(&vk_device->bindless_table())
 	{
-		// Image
+		// Image. Con mipmaps, cada nivel se LEE para generar el siguiente (blit):
+		// la imagen también tiene que ser origen de transferencias.
+		vk::ImageUsageFlags image_usage = to_vk_image_usage(texture_desc.usage);
+		if (texture_desc.mip_levels > 1) {
+			image_usage |= vk::ImageUsageFlagBits::eTransferSrc;
+		}
 		vk::ImageCreateInfo image_info{
 			.imageType     = vk::ImageType::e2D,
 			.format        = to_vk_format(texture_desc.format),
@@ -28,7 +34,7 @@ namespace luxel::vulkan
 			.arrayLayers   = 1,
 			.samples       = vk::SampleCountFlagBits::e1,
 			.tiling        = vk::ImageTiling::eOptimal,
-			.usage         = to_vk_image_usage(texture_desc.usage),
+			.usage         = image_usage,
 			.sharingMode   = vk::SharingMode::eExclusive,
 			.initialLayout = vk::ImageLayout::eUndefined
 		};
@@ -93,7 +99,7 @@ namespace luxel::vulkan
 				.subresourceRange = {
 					.aspectMask     = to_vk_image_aspect(format()),
 					.baseMipLevel   = 0,
-					.levelCount     = 1,
+					.levelCount     = mip_levels(),   // TODOS: los blits escriben en los demás
 					.baseArrayLayer = 0,
 					.layerCount     = 1
 				}
@@ -122,6 +128,13 @@ namespace luxel::vulkan
 					.imageExtent = { width(), height(), 1 }
 				}
 			);
+
+			// Con mipmaps, los niveles 1..N-1 salen del 0 y la función deja
+			// todos en ShaderReadOnly (hito 9b).
+			if (mip_levels() > 1) {
+				record_mip_generation(command, *m_image, width(), height(), mip_levels());
+				return;
+			}
 
 			vk::ImageMemoryBarrier2 to_final{
 				.srcStageMask  = vk::PipelineStageFlagBits2::eTransfer,

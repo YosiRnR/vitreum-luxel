@@ -33,8 +33,13 @@ namespace luxel
 			throw std::runtime_error("El formato de la textura no puede ser Undefined");
 		}
 
-		if (desc.mip_levels != 1) {
-			throw std::runtime_error("Solo soportado número de mip levels a 1 por ahora");
+		// Mipmaps (hito 9): k_full_mip_chain o de 1 a la cadena completa. Ancho y
+		// alto ya son > 0, así que max_mip_levels es al menos 1.
+		if (desc.mip_levels > max_mip_levels(desc.width, desc.height)) {
+			throw std::runtime_error("Más niveles de mipmap de los que tiene la textura hasta 1x1");
+		}
+		if (has_flag(desc.usage, TextureUsage::DepthAttachment) && desc.mip_levels != 1) {
+			throw std::runtime_error("Una textura de profundidad no lleva mipmaps (mip_levels debe ser 1)");
 		}
 
 		// Reglas de DepthAttachment

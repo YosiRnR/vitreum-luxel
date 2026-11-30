@@ -27,7 +27,8 @@ public:
 
 	// Entrada y animación (antes de dibujar, como Iria).
 	//   WASD: moverse en horizontal; E/Q: subir/bajar; flechas: girar la cámara;
-	//   P: pausar el giro; N: estirar el cubo del centro en X; L: hacer girar la luz.
+	//   P: pausar el giro; N: estirar el cubo del centro en X; L: hacer girar la luz;
+	//   M: cambiar el filtrado del suelo (sin mipmaps / mipmaps / + anisotropía).
 	void update(float dt, const KeyboardState& keys);
 
 	// Las dos pasadas. font puede ser nullptr (entonces no hay HUD).
@@ -43,9 +44,15 @@ private:
 	luxel::Mesh m_sphere;
 
 	// Materiales (R5f-3): se crean una vez y se usan en cada frame.
-	luxel::Ref<luxel::Texture> m_tiles;              // tablero 2x2 sRGB del suelo
-	luxel::Ref<luxel::Sampler> m_nearest;            // baldosas con bordes nítidos
-	luxel::MaterialHandle m_floor_material;
+	// Suelo (hito 9d): la misma imagen de baldosas sin y con mipmaps, y tres
+	// materiales para comparar con la tecla M (FloorMode).
+	enum class FloorMode { NoMips, Mips, MipsAnisotropic };
+	luxel::Ref<luxel::Texture> m_tiles_flat;          // 1 nivel
+	luxel::Ref<luxel::Texture> m_tiles_mipped;        // cadena completa
+	luxel::Ref<luxel::Sampler> m_floor_sampler;       // Nearest de cerca, lineal de lejos y entre niveles
+	luxel::Ref<luxel::Sampler> m_floor_sampler_aniso; // el mismo con anisotropía x16
+	luxel::MaterialHandle m_floor_materials[3];       // uno por FloorMode
+	FloorMode m_floor_mode{ FloorMode::MipsAnisotropic };
 	luxel::MaterialHandle m_center_material;
 	luxel::MaterialHandle m_sphere_material;
 	luxel::MaterialHandle m_sun_material;            // Unlit: no le afecta la luz

@@ -266,6 +266,10 @@ namespace luxel::vulkan
 
 	Ref<Sampler> VulkanDevice::create_sampler(const SamplerDescriptor& sampler_desc)
 	{
+		// !(x >= 1) también rechaza NaN (cualquier comparación con NaN es false).
+		if (!(sampler_desc.max_anisotropy >= 1.0f)) {
+			throw std::invalid_argument("create_sampler: max_anisotropy debe ser >= 1 (1 = desactivada)");
+		}
 		return VulkanSampler::create(Ref<VulkanDevice>(this), sampler_desc);
 	}
 
@@ -290,7 +294,27 @@ namespace luxel::vulkan
 			throw std::runtime_error("La GPU no soporta ese formato de textura para el uso pedido");
 		}
 
-		return VulkanTexture::create(Ref<VulkanDevice>(this), texture_desc);
+		// 3. k_full_mip_chain se resuelve aquí: la textura recibe ya el número
+		//    real de niveles (Texture::mip_levels() nunca devuelve 0).
+		TextureDescriptor resolved = texture_desc;
+		if (resolved.mip_levels == k_full_mip_chain) {
+			resolved.mip_levels = max_mip_levels(resolved.width, resolved.height);
+		}
+
+		// 4. Con mipmaps, los niveles 1..N-1 se generan con blits con filtro
+		//    lineal (vulkan_mipmaps.h): el formato tiene que admitir ser origen y
+		//    destino de un blit y el filtrado lineal. Los RGBA8 (UNorm y SRGB)
+		//    lo admiten en todas las GPU de escritorio.
+		if (resolved.mip_levels > 1) {
+			const vk::FormatFeatureFlags blit = vk::FormatFeatureFlagBits::eBlitSrc
+			                                  | vk::FormatFeatureFlagBits::eBlitDst
+			                                  | vk::FormatFeatureFlagBits::eSampledImageFilterLinear;
+			if ((props.optimalTilingFeatures & blit) != blit) {
+				throw std::runtime_error("La GPU no puede generar mipmaps de ese formato (blit con filtro lineal)");
+			}
+		}
+
+		return VulkanTexture::create(Ref<VulkanDevice>(this), resolved);
 	}
 
 	uint32_t VulkanDevice::find_memory_type(uint32_t type_bits, vk::MemoryPropertyFlags properties) const

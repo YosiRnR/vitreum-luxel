@@ -3,6 +3,7 @@
 #include "vulkan_device.h"
 #include <luxel/sampler.h>
 #include <utility>
+#include <algorithm>
 
 namespace luxel::vulkan
 {
@@ -18,6 +19,18 @@ namespace luxel::vulkan
 			}
 
 			return vk::Filter::eLinear;
+		}
+
+		vk::SamplerMipmapMode to_vk_mipmap_mode(SamplerFilter filter)
+		{
+			using enum SamplerFilter;
+			switch (filter)
+			{
+			case Linear:  return vk::SamplerMipmapMode::eLinear;
+			case Nearest: return vk::SamplerMipmapMode::eNearest;
+			}
+
+			return vk::SamplerMipmapMode::eLinear;
 		}
 
 		vk::SamplerAddressMode to_vk_sampler_address_mode(SamplerAddressMode address_mode)
@@ -42,13 +55,19 @@ namespace luxel::vulkan
 		vk::SamplerCreateInfo sampler_info{
 			.magFilter    = to_vk_sampler_filter(sampler_desc.mag_filter),
 			.minFilter    = to_vk_sampler_filter(sampler_desc.min_filter),
-			.mipmapMode   = vk::SamplerMipmapMode::eLinear, // De momento
+			.mipmapMode   = to_vk_mipmap_mode(sampler_desc.mip_filter),
 			.addressModeU = to_vk_sampler_address_mode(sampler_desc.address_mode_u),
 			.addressModeV = to_vk_sampler_address_mode(sampler_desc.address_mode_v),
 			.addressModeW = to_vk_sampler_address_mode(sampler_desc.address_mode_w),
-			.anisotropyEnable = vk::False, // De momento
-			.minLod = 0,
-			.maxLod = 0,
+			// Recortado al máximo de la GPU (create_sampler ya ha comprobado >= 1).
+			.anisotropyEnable = sampler_desc.max_anisotropy > 1.0f ? vk::True : vk::False,
+			.maxAnisotropy    = std::min(sampler_desc.max_anisotropy,
+			                             vk_device->physical_device().getProperties().limits.maxSamplerAnisotropy),
+			// Qué niveles de mipmap puede usar: todos los que tenga la textura.
+			// Con maxLod = 0 (lo que había hasta el hito 9) solo usaría el
+			// nivel 0 aunque la textura tuviera más: los mipmaps no se verían.
+			.minLod = 0.0f,
+			.maxLod = vk::LodClampNone,
 		};
 		m_sampler = vk::raii::Sampler(m_ref_device->logical_device(), sampler_info);
 

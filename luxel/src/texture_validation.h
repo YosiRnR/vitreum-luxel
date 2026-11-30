@@ -11,8 +11,10 @@ namespace luxel
 	// Lo que el hardware soporte o no (p. ej. D24_UNorm_S8_UInt en AMD) no se
 	// mira aquí: eso lo comprueba cada backend en su create_texture.
 	//
-	// Reglas (R5a):
-	//  - ancho y alto > 0; formato distinto de Undefined; mip_levels == 1.
+	// Reglas (R5a; mipmaps desde el hito 9):
+	//  - ancho y alto > 0; formato distinto de Undefined.
+	//  - mip_levels: k_full_mip_chain o entre 1 y max_mip_levels(ancho, alto);
+	//    con DepthAttachment, exactamente 1.
 	//  - usage es EXACTAMENTE uno de estos dos (por ahora no se combinan):
 	//      * Sampled: formato de color, initial_data obligatorio y del tamaño
 	//        exacto ancho * alto * format_bytes_per_pixel(formato).

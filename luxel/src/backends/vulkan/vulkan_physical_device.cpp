@@ -14,6 +14,13 @@ namespace luxel::vulkan
 {
 	namespace
 	{
+		// Tabla de Features de Vulkan 1.0 (las de siempre: van en
+		// PhysicalDeviceFeatures2::features).
+		constexpr std::array k_features10 = {
+			// Filtrado anisotrópico de texturas (hito 9c): todas las GPU de escritorio
+			&vk::PhysicalDeviceFeatures::samplerAnisotropy
+		};
+
 		// Tabla de Features de Vulkan 1.2
 		constexpr std::array k_features12 = {
 			&vk::PhysicalDeviceVulkan12Features::descriptorIndexing,
@@ -98,7 +105,8 @@ namespace luxel::vulkan
 				vk::PhysicalDeviceVulkan13Features
 			>();
 
-			return all_supported(feature_chain.get<vk::PhysicalDeviceVulkan12Features>(), k_features12) &&
+			return all_supported(feature_chain.get<vk::PhysicalDeviceFeatures2>().features, k_features10) &&
+			       all_supported(feature_chain.get<vk::PhysicalDeviceVulkan12Features>(), k_features12) &&
 				   all_supported(feature_chain.get<vk::PhysicalDeviceVulkan13Features>(), k_features13);
 		}
 
@@ -172,6 +180,7 @@ namespace luxel::vulkan
 	{
 		RequiredFeatures device_features_chain{};
 
+		enable_all(device_features_chain.get<vk::PhysicalDeviceFeatures2>().features, k_features10);
 		enable_all(device_features_chain.get<vk::PhysicalDeviceVulkan12Features>(), k_features12);
 		enable_all(device_features_chain.get<vk::PhysicalDeviceVulkan13Features>(), k_features13);
 

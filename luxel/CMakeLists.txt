@@ -53,6 +53,8 @@ add_library(luxel STATIC
     "src/backends/vulkan/vulkan_texture_usage.cpp"
     "src/backends/vulkan/vulkan_depth.h"
     "src/backends/vulkan/vulkan_depth.cpp"
+    "src/backends/vulkan/vulkan_mipmaps.h"
+    "src/backends/vulkan/vulkan_mipmaps.cpp"
     "src/backends/vulkan/vulkan_color_barrier.h"
     "src/backends/vulkan/vulkan_color_barrier.cpp"
     "src/texture_validation.h"

@@ -47,37 +47,56 @@ CubeScene::CubeScene(luxel::Device& device, luxel::Format color_format)
 	m_camera.set_position({ 0.0f, 2.0f, 7.0f });
 	m_camera.set_rotation({ -0.25f, 0.0f, 0.0f });
 
-	// Suelo: un tablero 2x2 (claro / oscuro) en sRGB, repetido con uv_scale y
-	// muestreado con Nearest para que las baldosas tengan los bordes nítidos.
-	// El formato _SRGB hace que la GPU pase cada muestra a lineal (el PS no
-	// necesita pow).
-	constexpr std::byte light{ 200 };
-	constexpr std::byte dark{ 90 };
-	constexpr std::byte opaque{ 255 };
-	const std::array<std::byte, 16> tiles{
-		light, light, light, opaque,   dark, dark, dark, opaque,
-		dark, dark, dark, opaque,      light, light, light, opaque,
-	};
-	m_tiles = device.create_texture({
-		.width        = 2,
-		.height       = 2,
+	// Suelo: 64x64 sRGB con 2x2 baldosas de 32 px (claras y oscuras) y una
+	// junta fina de 2 px en el borde de cada una: con detalle fino, la falta
+	// de mipmaps se nota mucho a lo lejos (rayas que bailan al moverse).
+	// El formato _SRGB hace que la GPU pase cada muestra a lineal.
+	constexpr uint32_t k_tiles_size = 64;
+	std::vector<std::byte> tiles(k_tiles_size * k_tiles_size * 4);
+	for (uint32_t y = 0; y < k_tiles_size; ++y) {
+		for (uint32_t x = 0; x < k_tiles_size; ++x) {
+			const bool grout = (x % 32) < 2 || (y % 32) < 2;
+			const bool light = ((x / 32) + (y / 32)) % 2 == 0;
+			const auto value = std::byte{ static_cast<unsigned char>(grout ? 40 : light ? 205 : 110) };
+			std::byte* pixel = &tiles[(y * k_tiles_size + x) * 4];
+			pixel[0] = value; pixel[1] = value; pixel[2] = value; pixel[3] = std::byte{ 255 };
+		}
+	}
+	luxel::TextureDescriptor tiles_desc{
+		.width        = k_tiles_size,
+		.height       = k_tiles_size,
 		.format       = luxel::Format::R8G8B8A8_SRGB,
 		.usage        = luxel::TextureUsage::Sampled,
 		.mip_levels   = 1,
 		.initial_data = tiles
-	});
-	m_nearest = device.create_sampler({
+	};
+	m_tiles_flat = device.create_texture(tiles_desc);
+	tiles_desc.mip_levels = luxel::k_full_mip_chain;   // 64x64 -> 7 niveles generados por la GPU
+	m_tiles_mipped = device.create_texture(tiles_desc);
+
+	// De cerca, Nearest (bordes nítidos); de lejos, lineal dentro de cada nivel
+	// y entre niveles (trilineal).
+	luxel::SamplerDescriptor floor_sampler{
 		.mag_filter = luxel::SamplerFilter::Nearest,
-		.min_filter = luxel::SamplerFilter::Nearest
-	});
+		.min_filter = luxel::SamplerFilter::Linear,
+		.mip_filter = luxel::SamplerFilter::Linear
+	};
+	m_floor_sampler = device.create_sampler(floor_sampler);
+	floor_sampler.max_anisotropy = 16.0f;
+	m_floor_sampler_aniso = device.create_sampler(floor_sampler);
+
 	// El suelo mide 14 x 14 y la UV de cada cara va de 0 a 1: con 7
-	// repeticiones de un tablero de 2x2 salen baldosas de 1 x 1.
-	m_floor_material = m_r3d.create_material({
-		.base_color   = { 1.0f, 1.0f, 1.0f, 1.0f },
-		.base_texture = m_tiles.get(),
-		.sampler      = m_nearest.get(),
-		.uv_scale     = { 7.0f, 7.0f }
-	});
+	// repeticiones de 2x2 baldosas salen baldosas de 1 x 1.
+	auto floor_material = [&](luxel::Texture& texture, luxel::Sampler& sampler) {
+		return m_r3d.create_material({
+			.base_texture = &texture,
+			.sampler      = &sampler,
+			.uv_scale     = { 7.0f, 7.0f }
+		});
+	};
+	m_floor_materials[static_cast<int>(FloorMode::NoMips)]          = floor_material(*m_tiles_flat, *m_floor_sampler);
+	m_floor_materials[static_cast<int>(FloorMode::Mips)]            = floor_material(*m_tiles_mipped, *m_floor_sampler);
+	m_floor_materials[static_cast<int>(FloorMode::MipsAnisotropic)] = floor_material(*m_tiles_mipped, *m_floor_sampler_aniso);
 	m_center_material = m_r3d.create_material({ .base_color = { 0.90f, 0.90f, 0.92f, 1.0f } });
 	m_sphere_material = m_r3d.create_material({ .base_color = { 0.95f, 0.95f, 0.95f, 1.0f } });
 	m_sun_material    = m_r3d.create_material({ .type = luxel::MaterialType::Unlit, .base_color = { 1.0f, 0.85f, 0.4f, 1.0f } });
@@ -109,6 +128,9 @@ void CubeScene::update(float dt, const KeyboardState& keys)
 	if (keys.was_pressed(KeyCode::P)) { m_paused = !m_paused; }
 	if (keys.was_pressed(KeyCode::N)) { m_stretched = !m_stretched; }
 	if (keys.was_pressed(KeyCode::L)) { m_light_spins = !m_light_spins; }
+	if (keys.was_pressed(KeyCode::M)) {
+		m_floor_mode = static_cast<FloorMode>((static_cast<int>(m_floor_mode) + 1) % 3);
+	}
 
 	if (!m_paused) {
 		m_spin += 0.6f * dt;
@@ -167,7 +189,7 @@ void CubeScene::render(luxel::Frame& frame, luxel::Size2D extent, luxel::Rendere
 
 	// Suelo: un cubo aplastado. La escala va a la derecha (se aplica primero).
 	m_r3d.submit(m_cube, Matrix4x4::translate({ 0.0f, -1.1f, 0.0f }) * Matrix4x4::scale({ 14.0f, 0.2f, 14.0f }),
-	             m_floor_material);
+	             m_floor_materials[static_cast<int>(m_floor_mode)]);
 
 	// El cubo del centro, girando; con N, estirado antes en X.
 	Matrix4x4 model = Matrix4x4::rotateY(m_spin) * Matrix4x4::rotateX(m_spin * 0.6f);
@@ -207,6 +229,9 @@ void CubeScene::render(luxel::Frame& frame, luxel::Size2D extent, luxel::Rendere
 		"WASD: moverse   E/Q: subir/bajar   flechas: girar",
 		std::format("P: {} el giro   N: estirar en X ({})   L: girar la luz ({})",
 		            m_paused ? "reanudar" : "pausar", m_stretched ? "sí" : "no", m_light_spins ? "sí" : "no"),
+		std::format("M: suelo {}", m_floor_mode == FloorMode::NoMips ? "SIN mipmaps"
+		                         : m_floor_mode == FloorMode::Mips   ? "con mipmaps (trilineal)"
+		                                                             : "con mipmaps + anisotropía x16"),
 		std::format("Renderer3D: {} objetos, {} draws, {} cambios de pipeline, {} materiales",
 		            m_r3d.last_object_count(), m_r3d.last_draw_count(), m_r3d.last_pipeline_bind_count(), m_r3d.material_count()),
 		std::format("Cámara: ({:.2f}, {:.2f}, {:.2f})   guiñada {:.0f}º   cabeceo {:.0f}º",
