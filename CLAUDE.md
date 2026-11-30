@@ -921,7 +921,7 @@ Este proyecto es para APRENDER, no para conseguir código rápido. Eres mi tutor
   Otros candidatos para después: glTF con JSON hecho a mano (el usuario ya usó
   glTF con cgltf), R6 (capa de motor), T6 de `docs/ttf-design.md` (kerning),
   transparencia y sombras en 3D.
-- En curso: hito M (mallas OBJ en `luxel_3d`; diseño y sub-hitos M1-M4 en
+- Hecho: hito M (mallas OBJ en `luxel_3d`; diseño y sub-hitos M1-M4 en
   `docs/renderers-design.md`). API: `luxel/obj.h` con `MeshData
   parse_obj(string_view texto)` (no lee ficheros: la aplicación lee el `.obj` y
   hace `Mesh(device, parse_obj(texto))`). Por dentro, dos pasos en
@@ -971,7 +971,31 @@ Este proyecto es para APRENDER, no para conseguir código rápido. Eres mi tutor
   mezclados, degenerado sin NaN, costura de UV y octaedro a escala 0,0001).
   Visto: con un cuadrilátero en abanico, las esquinas 0 y 2 están en dos
   triángulos y la 1 y la 3 en uno; por eso los tests usan solo triángulos.
-  Siguiente: M4 (modelo en la escena 3D de `test_1`).
+  M4 hecho (hito M completo): `tests/assets/` (sin versionar) tiene
+  `suzanne.obj` (`v` + `vn`, cuadriláteros), `teapot.obj` y `cow.obj` (solo
+  `v`: normales del M3), de github.com/alecjacobson/common-3d-test-models
+  (licencia sin indicar: solo pruebas locales). Los tres se leen en ~2 ms
+  (optimizado) con volumen con signo positivo (miran hacia fuera).
+  `tests/test_1/src/obj_model.*` (asistente): `read_text_file` (binario,
+  `nullopt` si no existe) y `load_obj_model(device, nombre, tamaño)` ->
+  `ObjModel` (`optional<Mesh>`, `fit`, vértices, índices y `error`; nunca
+  lanza: fichero ausente, error de `parse_obj` con su línea o `Mesh` que
+  rechaza quedan en `error` y en la consola). `model_fit.*` (`fit_model`,
+  escrita por el usuario): caja de las posiciones, escala uniforme
+  `tamaño / lado más largo` (1 si es 0) y `M = escala * traslación` (punto de
+  apoyo = centro en X/Z e Y mínima al origen; al revés, la escala se haría
+  alrededor del origen del fichero y Suzanne quedaría descentrada); usa
+  `(std::min)`/`(std::max)` por las macros de `<windows.h>`. `CubeScene`
+  carga los tres al arrancar (material barro), dibuja uno a la izquierda
+  (`translate(-2,2, -1, 0) * rotateY(giro) * fit`, lado 1,8), O pasa al
+  siguiente y el HUD dice nombre, vértices e índices o el error. `test_cameras`
+  15 (compila `model_fit.cpp` y enlaza `luxel_3d`): caja descentrada, caja
+  alta, un punto (sin NaN) y malla vacía (identidad). Visto antes de
+  `fit_model`: Suzanne giraba en un círculo grande (descentrada en su
+  fichero) y la tetera medía ~6 unidades.
+  Pendiente del hito M: `.mtl` (colores y texturas por material del fichero),
+  varios objetos/grupos por fichero como mallas separadas y que `test_1`
+  elija el fichero (`open_file_dialog` ya existe en vitreum).
 - Entorno de compilación (para el asistente): desde Git Bash, cargar
   `vcvars64.bat` de VS 2026 (`C:\Program Files\Microsoft Visual Studio\18\Insiders\VC\Auxiliary\Build`)
   y `cmake --build out/build/clangcl-debug`. No hay presets de build, solo de

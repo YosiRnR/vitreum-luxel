@@ -344,7 +344,16 @@ Decidido con el usuario:
   - M3 (hecho, escrito por el usuario): normales que faltan, suavizadas POR
     POSICIÓN (una costura de UV no deja línea en la luz), ponderadas por área
     y normalizadas sin umbral absoluto. Casos 13-18 de `test_renderer3d`.
-  - M4: un modelo de verdad en la escena 3D de `test_1`.
+  - M4 (hecho; `fit_model` escrita por el usuario): Suzanne, la tetera de
+    Utah y la vaca de Keenan Crane (de `alecjacobson/common-3d-test-models`,
+    en `tests/assets/`, sin versionar) en la escena 3D de `test_1`. La
+    aplicación lee el fichero (`obj_model.*`), `parse_obj` + `Mesh`, y
+    `fit_model` los deja del mismo tamaño, centrados y apoyados en el suelo
+    (`M = escala * traslación`). Tecla O y HUD con nombre, vértices e índices
+    o el error con su línea. Caso 15 de `test_cameras`.
+  - Con esto el hito M queda completo. Fuera, para más adelante: `.mtl`,
+    varios objetos por fichero como mallas separadas, elegir el fichero
+    desde `test_1`.
 - **R6. Capa de motor**: `Scene`, entidades y componentes. Va al final a
   propósito: con renderers que funcionen se sabe qué necesita la escena.
 
