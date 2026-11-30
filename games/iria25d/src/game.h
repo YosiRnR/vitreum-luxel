@@ -56,6 +56,8 @@ private:
 	luxel::MaterialHandle m_trunk_material;
 	luxel::MaterialHandle m_leaves_material;
 	luxel::MaterialHandle m_rock_material;
+	luxel::Ref<luxel::Texture> m_rock_texture;   // Rocks.png de Quaternius (vacío si falta: rocas grises)
+	std::vector<ObjModel> m_rocks;               // Rock_1..3 de Quaternius (CC0)
 	luxel::MaterialHandle m_prop_material;
 	luxel::Mesh m_quad;                          // el sprite de Iria
 	luxel::Ref<luxel::Texture> m_iria_sheet;     // vacío si falta el PNG (sale un quad blanco)

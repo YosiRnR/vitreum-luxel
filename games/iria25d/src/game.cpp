@@ -53,6 +53,14 @@ namespace
 	// Fondo pintado (G3a): 1,3 veces mayor que lo justo para cubrir la ventana;
 	// ese 30 % de más es lo que se desplaza de un extremo del camino al otro.
 	constexpr const char* k_background_file = "forest_00001_.png";
+
+	// Recursos de Quaternius (CC0), en su carpeta tal como viene el pack.
+	const std::string k_quaternius_dir = "Quaternius Ultimate Stylized Nature Pack/";
+	constexpr float k_rock_size = 1.3f;   // lado más largo de cada roca (fit_model)
+
+	// Suelo (textura de ambientCG, CC0): cada repetición mide k_ground_tile.
+	constexpr const char* k_ground_file = "Ground Textures/Ground037_2K-PNG_Color.png";
+	constexpr float k_ground_tile = 4.0f;
 	constexpr float k_background_zoom = 1.3f;
 
 	// Celda n de una hoja de columns x rows -> su rectángulo de UV (como
@@ -120,35 +128,55 @@ Game::Game(luxel::Device& device, luxel::Format color_format)
 		std::cout << "No hay C:/Windows/Fonts/segoeuib.ttf: sin HUD\n";
 	}
 
-	// Suelo: textura con mipmaps y anisotropía (se ve muy de lado).
-	constexpr uint32_t k_ground_size = 32;
-	const std::vector<std::byte> ground = make_ground_pixels(k_ground_size);
-	m_ground_texture = device.create_texture({
-		.width        = k_ground_size,
-		.height       = k_ground_size,
-		.format       = luxel::Format::R8G8B8A8_SRGB,
-		.usage        = luxel::TextureUsage::Sampled,
-		.mip_levels   = luxel::k_full_mip_chain,
-		.initial_data = ground
-	});
+	// Suelo: la textura de ambientCG (CC0, en tests/assets, se repite sin
+	// costuras) con mipmaps y anisotropía (se ve muy de lado); cada repetición
+	// cubre k_ground_tile x k_ground_tile unidades. Si falta, el damero de
+	// hierba generado de antes (2x2 baldosas de 1 x 1).
+	m_ground_texture = load_png_texture(device, k_ground_file, luxel::k_full_mip_chain);
+	const bool ground_from_file = static_cast<bool>(m_ground_texture);
+	if (!ground_from_file)
+	{
+		constexpr uint32_t k_ground_size = 32;
+		const std::vector<std::byte> ground = make_ground_pixels(k_ground_size);
+		m_ground_texture = device.create_texture({
+			.width        = k_ground_size,
+			.height       = k_ground_size,
+			.format       = luxel::Format::R8G8B8A8_SRGB,
+			.usage        = luxel::TextureUsage::Sampled,
+			.mip_levels   = luxel::k_full_mip_chain,
+			.initial_data = ground
+		});
+	}
 	m_ground_sampler = device.create_sampler({
-		.mag_filter     = luxel::SamplerFilter::Nearest,
+		.mag_filter     = ground_from_file ? luxel::SamplerFilter::Linear : luxel::SamplerFilter::Nearest,
 		.min_filter     = luxel::SamplerFilter::Linear,
 		.mip_filter     = luxel::SamplerFilter::Linear,
 		.max_anisotropy = 16.0f
 	});
-	// La cara de arriba del cubo lleva la UV 0..1 entera: con 2x2 baldosas por
-	// textura, (largo/2, fondo/2) repeticiones = baldosas de 1 x 1.
+	// La cara de arriba del cubo lleva la UV 0..1 entera: uv_scale = cuántas
+	// repeticiones caben a lo largo y a lo ancho.
+	const float tile = ground_from_file ? k_ground_tile : 2.0f;
 	m_ground_material = m_r3d.create_material({
 		.base_texture = m_ground_texture.get(),
 		.sampler      = m_ground_sampler.get(),
-		.uv_scale     = { k_ground_length / 2.0f, k_ground_depth / 2.0f }
+		.uv_scale     = { k_ground_length / tile, k_ground_depth / tile }
 	});
 
 	// Colores en sRGB (create_material los pasa a lineal).
 	m_trunk_material  = m_r3d.create_material({ .base_color = { 0.45f, 0.30f, 0.18f, 1.0f } });
 	m_leaves_material = m_r3d.create_material({ .base_color = { 0.25f, 0.60f, 0.25f, 1.0f } });
-	m_rock_material   = m_r3d.create_material({ .base_color = { 0.60f, 0.60f, 0.62f, 1.0f } });
+	// Rocas: modelos del "Ultimate Stylized Nature Pack" de Quaternius (CC0), en
+	// tests/assets. Tienen UN solo material (usemtl Rock) y su textura es un
+	// atlas (Rocks.png): entran ya con parse_obj, sin hito nuevo. Los árboles
+	// del pack tienen dos (corteza y hojas) y esperan al M5.
+	m_rock_texture  = load_png_texture(device, k_quaternius_dir + "Textures/Rocks.png");
+	m_rock_material = m_r3d.create_material({
+		.base_color   = m_rock_texture ? luxel::math::Vector4f{ 1.0f, 1.0f, 1.0f, 1.0f } : luxel::math::Vector4f{ 0.60f, 0.60f, 0.62f, 1.0f },
+		.base_texture = m_rock_texture.get()
+	});
+	for (const char* rock : { "Rock_1.obj", "Rock_2.obj", "Rock_3.obj" }) {
+		m_rocks.push_back(load_obj_model(device, k_quaternius_dir + "OBJ/" + rock, k_rock_size));
+	}
 	m_prop_material   = m_r3d.create_material({ .base_color = { 0.85f, 0.55f, 0.40f, 1.0f } });
 	// La sombra de Iria: una mancha oscura y aplastada en el suelo. En 2.5D es
 	// lo que dice a qué profundidad está (y a qué altura, al saltar: se encoge).
@@ -285,8 +313,19 @@ void Game::render(luxel::Frame& frame, luxel::Size2D extent)
 		m_r3d.submit(m_cube, Matrix4x4::translate({ x, 0.7f, z }) * Matrix4x4::scale({ 0.3f, 1.4f, 0.3f }), m_trunk_material);
 		m_r3d.submit(m_sphere, Matrix4x4::translate({ x, 1.9f, z }) * Matrix4x4::scale({ 1.6f, 1.4f, 1.6f }), m_leaves_material);
 	}
-	for (float x = -24.0f; x <= 24.0f; x += 9.0f) {
-		m_r3d.submit(m_sphere, Matrix4x4::translate({ x, 0.15f, 3.2f }) * Matrix4x4::scale({ 0.9f, 0.5f, 0.7f }), m_rock_material);
+	int rock_index = 0;
+	for (float x = -24.0f; x <= 24.0f; x += 9.0f, ++rock_index)
+	{
+		// Las rocas de Quaternius, alternadas y cada una con su giro; si no
+		// cargaron, las esferas aplastadas de antes.
+		const ObjModel* rock = m_rocks.empty() ? nullptr : &m_rocks[static_cast<size_t>(rock_index) % m_rocks.size()];
+		if (rock != nullptr && rock->mesh) {
+			m_r3d.submit(*rock->mesh, Matrix4x4::translate({ x, 0.0f, 3.2f }) * Matrix4x4::rotateY(1.7f * static_cast<float>(rock_index)) * rock->fit,
+			             m_rock_material);
+		}
+		else {
+			m_r3d.submit(m_sphere, Matrix4x4::translate({ x, 0.15f, 3.2f }) * Matrix4x4::scale({ 0.9f, 0.5f, 0.7f }), m_rock_material);
+		}
 	}
 
 	// Decorado OBJ: fit lo deja apoyado en y = 0 y centrado; luego su giro y su sitio.

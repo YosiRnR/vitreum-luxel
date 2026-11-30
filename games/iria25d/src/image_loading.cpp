@@ -8,7 +8,7 @@
 #define STB_IMAGE_IMPLEMENTATION
 #include "stb_image.h"
 
-luxel::Ref<luxel::Texture> load_png_texture(luxel::Device& device, const std::string& file_name)
+luxel::Ref<luxel::Texture> load_png_texture(luxel::Device& device, const std::string& file_name, uint32_t mip_levels)
 {
 	// LUXEL_TEST_ASSETS_DIR la define el CMakeLists.txt del juego.
 	const std::string path = std::string(LUXEL_TEST_ASSETS_DIR) + "/" + file_name;
@@ -29,7 +29,7 @@ luxel::Ref<luxel::Texture> load_png_texture(luxel::Device& device, const std::st
 		.height       = static_cast<uint32_t>(height),
 		.format       = luxel::Format::R8G8B8A8_SRGB,
 		.usage        = luxel::TextureUsage::Sampled,
-		.mip_levels   = 1,
+		.mip_levels   = mip_levels,
 		.initial_data = { reinterpret_cast<const std::byte*>(data), byte_count }
 	});
 	// create_texture ya ha subido los píxeles (espera a la GPU): se puede liberar.
