@@ -6,14 +6,15 @@
 #include <luxel/bitmap_font.h>
 #include "fly_camera_controller.h"
 #include "keyboard_state.h"
+#include "obj_model.h"
 #include <cstdint>
 #include <vector>
 
 // Escena 3D de test_1 (R5d, luz en R5e; desde R5f-2 dibuja con Renderer3D de
 // luxel_3d y desde R5f-3 con materiales): un suelo de baldosas (textura sRGB
 // con Repeat), un cubo que gira en el centro, una esfera, un anillo de cubos y
-// esferas de colores y un "sol" Unlit en la dirección de la luz, con la
-// cámara libre. Dos pasadas por frame:
+// esferas de colores, un "sol" Unlit en la dirección de la luz y (hito M4) un
+// modelo OBJ de tests/assets a la izquierda, con la cámara libre. Dos pasadas por frame:
 //   1. 3D: limpia color y profundidad; Renderer3D.
 //   2. HUD: carga el color (LoadOp::Load), sin profundidad; Renderer2D.
 //
@@ -29,6 +30,7 @@ public:
 	//   WASD: moverse en horizontal; E/Q: subir/bajar; flechas: girar la cámara;
 	//   P: pausar el giro; N: estirar el cubo del centro en X; L: hacer girar la luz;
 	//   M: cambiar el filtrado del suelo (sin mipmaps / mipmaps / + anisotropía).
+	//   O: pasar al siguiente modelo OBJ.
 	void update(float dt, const KeyboardState& keys);
 
 	// Las dos pasadas. font puede ser nullptr (entonces no hay HUD).
@@ -57,6 +59,12 @@ private:
 	luxel::MaterialHandle m_sphere_material;
 	luxel::MaterialHandle m_sun_material;            // Unlit: no le afecta la luz
 	std::vector<luxel::MaterialHandle> m_ring_materials;
+
+	// Modelos OBJ (hito M4): todos cargados al arrancar; se ve uno, y O pasa al
+	// siguiente. Los que no se pudieron cargar se quedan con su error para el HUD.
+	std::vector<ObjModel> m_models;
+	size_t m_model_index{ 0 };
+	luxel::MaterialHandle m_model_material;
 
 	luxel::Ref<luxel::Texture> m_depth;
 	luxel::Size2D m_depth_size{};

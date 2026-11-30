@@ -6,11 +6,14 @@ project(test_cameras LANGUAGES CXX)
 # asi que no necesita la carpeta src de luxel ni Vulkan.
 add_executable(test_cameras
     src/test_cameras.cpp
+    # M4: fit_model es de la aplicación (solo API pública); se prueba aquí.
+    ${CMAKE_CURRENT_SOURCE_DIR}/../test_1/src/model_fit.cpp
 )
 
 target_link_libraries(test_cameras
     PRIVATE
         luxel
+        luxel_3d    # MeshData (model_fit.h)
 )
 
 # R5c: FlyCameraController es de la aplicacion (solo cabecera, solo API

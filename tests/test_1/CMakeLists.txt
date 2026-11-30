@@ -15,6 +15,10 @@ add_executable(test_1
     "src/ttf_font.cpp"
     "src/cube_scene.h"
     "src/cube_scene.cpp"
+    "src/obj_model.h"
+    "src/obj_model.cpp"
+    "src/model_fit.h"
+    "src/model_fit.cpp"
 )
 
 target_link_libraries(test_1

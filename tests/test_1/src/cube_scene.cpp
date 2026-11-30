@@ -16,6 +16,13 @@ namespace
 	constexpr int   k_ring_count  = 10;
 	constexpr float k_ring_radius = 4.0f;
 
+	// Modelos OBJ (hito M4): a la izquierda, simétricos a la esfera, apoyados
+	// en el suelo (su cara de arriba está en y = -1). Con 1,8 de lado más largo,
+	// al girar no llegan al anillo.
+	constexpr const char* k_model_files[] = { "suzanne.obj", "teapot.obj", "cow.obj" };
+	constexpr float k_model_size = 1.8f;
+	constexpr luxel::math::Vector3f k_model_position{ -2.2f, -1.0f, 0.0f };
+
 	std::u8string to_u8(const std::string& s)
 	{
 		return { reinterpret_cast<const char8_t*>(s.data()), s.size() };
@@ -103,6 +110,12 @@ CubeScene::CubeScene(luxel::Device& device, luxel::Format color_format)
 	for (int i = 0; i < k_ring_count; ++i) {
 		m_ring_materials.push_back(m_r3d.create_material({ .base_color = ring_color(i) }));
 	}
+
+	// Modelos OBJ: si alguno falta o está roto, la escena sigue (el HUD lo dice).
+	m_model_material = m_r3d.create_material({ .base_color = { 0.85f, 0.55f, 0.40f, 1.0f } });   // barro
+	for (const char* file_name : k_model_files) {
+		m_models.push_back(load_obj_model(device, file_name, k_model_size));
+	}
 }
 
 void CubeScene::update(float dt, const KeyboardState& keys)
@@ -130,6 +143,9 @@ void CubeScene::update(float dt, const KeyboardState& keys)
 	if (keys.was_pressed(KeyCode::L)) { m_light_spins = !m_light_spins; }
 	if (keys.was_pressed(KeyCode::M)) {
 		m_floor_mode = static_cast<FloorMode>((static_cast<int>(m_floor_mode) + 1) % 3);
+	}
+	if (keys.was_pressed(KeyCode::O) && !m_models.empty()) {
+		m_model_index = (m_model_index + 1) % m_models.size();
 	}
 
 	if (!m_paused) {
@@ -212,6 +228,15 @@ void CubeScene::render(luxel::Frame& frame, luxel::Size2D extent, luxel::Rendere
 		m_r3d.submit(i % 2 == 0 ? m_cube : m_sphere, ring_model, m_ring_materials[i]);
 	}
 
+	// El modelo OBJ elegido: fit lo deja centrado en X/Z, apoyado en y = 0 y de
+	// k_model_size; luego gira sobre su eje vertical y se lleva a su sitio.
+	const ObjModel* obj_model = m_models.empty() ? nullptr : &m_models[m_model_index];
+	if (obj_model != nullptr && obj_model->mesh) {
+		m_r3d.submit(*obj_model->mesh,
+		             Matrix4x4::translate(k_model_position) * Matrix4x4::rotateY(m_spin) * obj_model->fit,
+		             m_model_material);
+	}
+
 	m_r3d.end();
 	commands.end_rendering();
 
@@ -236,6 +261,11 @@ void CubeScene::render(luxel::Frame& frame, luxel::Size2D extent, luxel::Rendere
 		            m_r3d.last_object_count(), m_r3d.last_draw_count(), m_r3d.last_pipeline_bind_count(), m_r3d.material_count()),
 		std::format("Cámara: ({:.2f}, {:.2f}, {:.2f})   guiñada {:.0f}º   cabeceo {:.0f}º",
 		            pos.x, pos.y, pos.z, rot.y * k_rad_to_deg, rot.x * k_rad_to_deg),
+		obj_model == nullptr ? std::string("O: sin modelos OBJ")
+		: obj_model->mesh    ? std::format("O: modelo {}/{} {}: {} vértices, {} índices", m_model_index + 1, m_models.size(),
+		                                   obj_model->file_name, obj_model->vertex_count, obj_model->index_count)
+		                     : std::format("O: modelo {}/{} {}: ERROR {}", m_model_index + 1, m_models.size(),
+		                                   obj_model->file_name, obj_model->error),
 	};
 	constexpr float k_size = 22.0f;
 	float y = 12.0f;

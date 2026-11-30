@@ -14,6 +14,8 @@
 #include <luxel/math/vectors.h>
 #include <luxel/math/matrix4.h>
 #include "fly_camera_controller.h"
+#include "model_fit.h"
+#include <algorithm>
 #include <iostream>
 #include <cmath>
 #include <numbers>
@@ -363,6 +365,68 @@ static void test_transposed_and_normal_matrix()
 	CHECK(same);
 }
 
+// 15. Hito M4: fit_model (tests/test_1/src/model_fit.cpp). Se aplica la
+//     matriz a las posiciones y se mira la caja resultante.
+
+struct Box { float min[3]; float max[3]; };
+
+static Box transformed_box(const luxel::MeshData& data, const luxel::math::Matrix4x4& m)
+{
+	Box box{ { 1e30f, 1e30f, 1e30f }, { -1e30f, -1e30f, -1e30f } };
+	for (const auto& v : data.vertices) {
+		const luxel::math::Vector4f p = m * luxel::math::Vector4f{ v.position[0], v.position[1], v.position[2], 1.0f };
+		const float c[3] = { p.x, p.y, p.z };
+		for (int i = 0; i < 3; ++i) {
+			box.min[i] = std::min(box.min[i], c[i]);
+			box.max[i] = std::max(box.max[i], c[i]);
+		}
+	}
+	return box;
+}
+
+static luxel::MeshData box_corners(float x0, float x1, float y0, float y1, float z0, float z1)
+{
+	luxel::MeshData data;
+	for (float x : { x0, x1 }) {
+		for (float y : { y0, y1 }) {
+			for (float z : { z0, z1 }) {
+				data.vertices.push_back({ { x, y, z }, { 0.0f, 1.0f, 0.0f }, { 0.0f, 0.0f } });
+			}
+		}
+	}
+	return data;
+}
+
+static void test_fit_model()
+{
+	std::cout << "[15] fit_model\n";
+
+	// Como Suzanne: descentrada y lejos del origen. Lado más largo = 3 (X),
+	// así que con size = 2 la escala es 2/3 en los TRES ejes.
+	const Box a = transformed_box(box_corners(-4.0f, -1.0f, 0.5f, 2.5f, 3.0f, 5.0f),
+	                              fit_model(box_corners(-4.0f, -1.0f, 0.5f, 2.5f, 3.0f, 5.0f), 2.0f));
+	CHECK(near(a.min[0], -1.0f) && near(a.max[0], 1.0f));                 // centrada en X, mide 2
+	CHECK(near(a.min[1], 0.0f) && near(a.max[1], 2.0f * 2.0f / 3.0f));   // apoyada en 0, 2 x 2/3
+	CHECK(near(a.min[2], -2.0f / 3.0f) && near(a.max[2], 2.0f / 3.0f));  // centrada en Z, 2 x 2/3
+
+	// El lado más largo puede ser el Y (alto y estrecho).
+	const luxel::MeshData tall = box_corners(10.0f, 11.0f, -3.0f, 5.0f, -1.0f, 1.0f);
+	const Box b = transformed_box(tall, fit_model(tall, 4.0f));
+	CHECK(near(b.min[1], 0.0f) && near(b.max[1], 4.0f));
+	CHECK(near(b.min[0], -0.25f) && near(b.max[0], 0.25f));
+	CHECK(near(b.min[2], -0.5f) && near(b.max[2], 0.5f));
+
+	// Un solo punto: no escala (ni NaN), solo lo lleva al origen.
+	luxel::MeshData point;
+	point.vertices.push_back({ { 3.0f, 4.0f, 5.0f }, { 0.0f, 1.0f, 0.0f }, { 0.0f, 0.0f } });
+	const Box c = transformed_box(point, fit_model(point, 2.0f));
+	CHECK(near(c.min[0], 0.0f) && near(c.min[1], 0.0f) && near(c.min[2], 0.0f));
+
+	// Sin vértices: la identidad.
+	const luxel::math::Vector4f p = fit_model(luxel::MeshData{}, 2.0f) * luxel::math::Vector4f{ 1.0f, 2.0f, 3.0f, 1.0f };
+	CHECK(near(p.x, 1.0f) && near(p.y, 2.0f) && near(p.z, 3.0f) && near(p.w, 1.0f));
+}
+
 int main()
 {
 	test_world_corners_to_screen();
@@ -379,6 +443,7 @@ int main()
 	test_fly_controller_rotate();
 	test_camera3d_roll();
 	test_transposed_and_normal_matrix();
+	test_fit_model();
 
 	std::cout << (g_failures == 0 ? "\nTODO OK\n" : "\nHAY FALLOS\n");
 	return g_failures == 0 ? 0 : 1;
