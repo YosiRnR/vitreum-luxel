@@ -1059,6 +1059,23 @@ Este proyecto es para APRENDER, no para conseguir código rápido. Eres mi tutor
   delante de los árboles, volteada al ir a la izquierda y más grande al
   acercarse. Pendiente: moverse solo en Z no anima la carrera (el
   controlador solo mira izquierda/derecha); bordes del recorte algo duros.
+  G3a hecho (fondo pintado con parallax; `place_background` la escribió el
+  usuario): tres pasadas en `Game::render`: 1) `forest_00001_.png` (1280x704)
+  con el `Renderer2D` en píxeles, sin profundidad; 2) el mundo con
+  `color_load = Load` (la profundidad se sigue limpiando); 3) el HUD. Sin el
+  PNG queda el cielo liso. `games/iria25d/src/parallax.*` (sin GPU):
+  `place_background(ancho, alto, proporción, zoom, travel)` ->
+  `BackgroundPlacement` (izquierda, arriba, ancho, alto): "cover" (manda el
+  alto salvo que el ancho no llegue), por `zoom` (1,3: el margen del
+  parallax), `travel` = x de la cámara / recorrido, recortado a [-1, 1] y
+  llevado a [0, 1], desplaza esa fracción de lo que sobra; centrada en
+  vertical. Proyecto nuevo `tests/test_iria25d` (lógica del juego sin GPU;
+  compila `parallax.cpp`): 4 casos (por el alto, por el ancho, zoom y
+  recorte, 10.000 tamaños al azar que siempre cubren sin deformar).
+  Siguiente: G3b, niebla por distancia en `luxel_3d` (diseño acordado:
+  `Fog { color sRGB, start, end }` opcional en `begin`; se sube
+  `1 / (end - start)`, 0 = apagada; el VS saca la posición en el mundo y los
+  PS mezclan; color de niebla = el del horizonte del fondo).
   Visto: Visual Studio dejó `.vs/CMakeWorkspaceSettings.json` con
   `"enableCMake": false` (sin configuraciones ni objetivos); se arregla con VS
   cerrado borrando `.vs` (es solo estado del IDE) o poniéndolo a `true`.

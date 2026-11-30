@@ -371,6 +371,11 @@ Decidido con el usuario:
   - G2b (hecho; G2 completo): Iria como sprite en el juego, con lo que
     sigue. Comprobado con capturas: recortada, detrás de la vaca y delante
     de los árboles, volteada y con una sombra que dice su profundidad.
+  - G3a (hecho): fondo pintado del bosque en una pasada 2D previa al mundo
+    3D, con parallax (`place_background`: cover + zoom 1,3, desplazado según
+    la x de la cámara). Test nuevo `tests/test_iria25d`.
+  - G3b: niebla por distancia en `luxel_3d` (`Fog` en `begin`, distancia
+    en el mundo, `1 / (end - start)` precalculado; 0 = apagada).
   - Diseño del G2 (como se planteó): `Renderer2D` no tiene profundidad
     (Iria no podría quedar detrás de la vaca), así que va como un quad de
     `Renderer3D`. Le falta a `luxel_3d`: recorte por alfa (descartar el píxel
@@ -378,8 +383,8 @@ Decidido con el usuario:
     verdad) y elegir un trozo de la textura por envío (la celda de la
     animación; hoy el material solo tiene `uv_scale`). Animaciones con
     `IriaController` (de `test_1`) y mirar a la izquierda volteando la U.
-  - G3 y después (por decidir): saltar, fondo pintado (`forest_00001_.png`),
-    colisiones sencillas con el decorado, Elia.
+  - Después (por decidir): colisiones sencillas con el decorado, Elia,
+    recursos generados con IA (informe aparte de la sesión de investigación).
 - **R6. Capa de motor**: `Scene`, entidades y componentes. Va al final a
   propósito: con renderers que funcionen se sabe qué necesita la escena.
 
