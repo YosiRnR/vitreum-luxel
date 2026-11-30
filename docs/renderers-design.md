@@ -354,6 +354,24 @@ Decidido con el usuario:
   - Con esto el hito M queda completo. Fuera, para más adelante: `.mtl`,
     varios objetos por fichero como mallas separadas, elegir el fichero
     desde `test_1`.
+- **G. Juego "Iria 2.5D"** (`games/iria25d/`). Un juego pequeño sobre el
+  motor para que sea él quien diga qué falta (y qué necesita la R6), en vez de
+  inventarlo. Iria (sprite 2D) avanza en X por un mundo 3D con algo de
+  profundidad en Z; cámara de lado que la sigue.
+  - G1 (hecho): esqueleto. Proyecto propio (CMake comentado), `Game` con
+    `update`/`render` sin saber de ventanas, suelo, árboles, rocas y los OBJ
+    del hito M de decorado a distintas Z, Iria provisional como un bloque,
+    cámara que la sigue con un retraso independiente de los FPS y HUD. El
+    bucle principal (`main.cpp`) lo escribió el usuario.
+  - G2: Iria como sprite en el mundo 3D. `Renderer2D` no tiene profundidad
+    (Iria no podría quedar detrás de la vaca), así que va como un quad de
+    `Renderer3D`. Le falta a `luxel_3d`: recorte por alfa (descartar el píxel
+    si alfa < umbral; sin ordenar nada, a diferencia de la transparencia de
+    verdad) y elegir un trozo de la textura por envío (la celda de la
+    animación; hoy el material solo tiene `uv_scale`). Animaciones con
+    `IriaController` (de `test_1`) y mirar a la izquierda volteando la U.
+  - G3 y después (por decidir): saltar, fondo pintado (`forest_00001_.png`),
+    colisiones sencillas con el decorado, Elia.
 - **R6. Capa de motor**: `Scene`, entidades y componentes. Va al final a
   propósito: con renderers que funcionen se sabe qué necesita la escena.
 

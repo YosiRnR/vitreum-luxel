@@ -33,7 +33,8 @@ Este proyecto es para APRENDER, no para conseguir código rápido. Eres mi tutor
 - NativeWindowHandle es el puente hacia la creación de la superficie Vulkan.
 - Diseño completo del RHI de luxel en `docs/rhi-design.md` (léelo antes de tocar luxel).
 - Capas por encima del RHI (Renderer2D, Renderer3D, UI, escena) y su plan de
-  hitos (R1-R6) en `docs/renderers-design.md`.
+  hitos (R1-R6) en `docs/renderers-design.md`, igual que el lector de OBJ
+  (hito M) y el juego `games/iria25d` (hito G).
 - Librería de UI (`luxel_ui`, widgets *retained* redibujados enteros en cada
   frame) y sus hitos (U1-U5) en `docs/ui-design.md`.
 - Rasterizador de TrueType propio (`luxel_ttf`, solo std: bytes -> atlas) y sus
@@ -996,6 +997,34 @@ Este proyecto es para APRENDER, no para conseguir código rápido. Eres mi tutor
   Pendiente del hito M: `.mtl` (colores y texturas por material del fichero),
   varios objetos/grupos por fichero como mallas separadas y que `test_1`
   elija el fichero (`open_file_dialog` ya existe en vitreum).
+- En curso: hito G, el juego "Iria 2.5D" (`games/iria25d/`, fuera de `tests/`:
+  es una aplicación). Iria avanza en X con algo de profundidad en Z; plan
+  G1-G3 en `docs/renderers-design.md`. Más adelante, añadir a Elia (la
+  hermana pequeña de Iria) cuando haya hoja de sprites suya.
+  G1 hecho (esqueleto; `Game` y el CMake del asistente, el bucle principal
+  del usuario): `CMakeLists.txt` comentado, añadido al raíz tras los tests;
+  compila tal cual desde `tests/test_1/src` `keyboard_state.h`, `ttf_font.*`,
+  `obj_model.*` y `model_fit.*` (provisional, hasta una biblioteca común en
+  R6) y define `LUXEL_TEST_ASSETS_DIR` (comparte `tests/assets`).
+  `src/game.*`: `Game(device, formato)` con `update(dt, teclado)` y
+  `render(frame, tamaño)`, sin saber de ventanas. Suelo de hierba de 60 x 14
+  (textura sRGB 32x32 con mipmaps y anisotropía, `uv_scale` = medidas / 2:
+  baldosas de 1 x 1; con 10 de fondo se veía el canto del suelo), árboles
+  (cubo + esfera) al fondo, rocas delante, Suzanne y la tetera al fondo y la
+  vaca delante (tapa a Iria al pasar); Iria provisional = bloque rosa de
+  0,6 x 1,5 x 0,3 (A/D o flechas en X, W/S en Z, recortado al camino; guarda
+  hacia dónde mira). Cámara de lado (altura 3, distancia 10, cabeceo -0,22)
+  que sigue a Iria en X con `1 - exp(-k dt)` (mismo retraso a cualquier
+  tasa de refresco). HUD con su `Renderer2D` y la fuente TTF; cielo como
+  color de limpiado. `src/main.cpp`: `run()` crea device, ventana, swapchain,
+  `Game` y teclado (en ese orden: se destruyen al revés) y `process_events`;
+  el bucle (usuario): sale en cuanto `should_close` tras los eventos,
+  `wait_events` minimizada, `dt` con tope de 50 ms, `update` antes de dibujar,
+  sin dibujar si `begin_frame` da `nullptr` y `keyboard.end_frame()` SIEMPRE
+  (con un `continue` sin frame se saltaba y un `was_pressed` contaba doble).
+  Visto: Visual Studio dejó `.vs/CMakeWorkspaceSettings.json` con
+  `"enableCMake": false` (sin configuraciones ni objetivos); se arregla con VS
+  cerrado borrando `.vs` (es solo estado del IDE) o poniéndolo a `true`.
 - Entorno de compilación (para el asistente): desde Git Bash, cargar
   `vcvars64.bat` de VS 2026 (`C:\Program Files\Microsoft Visual Studio\18\Insiders\VC\Auxiliary\Build`)
   y `cmake --build out/build/clangcl-debug`. No hay presets de build, solo de
