@@ -1183,10 +1183,19 @@ Este proyecto es para APRENDER, no para conseguir código rápido. Eres mi tutor
   plantas, 25 modelos, 12 materiales; 180 objetos y 3 pipelines en pantalla
   (Lit, Lit de dos caras, Unlit), sin avisos de validación. Carga: 4,7 s en
   Debug (sobre todo stb con los PNG de 2048 de las cortezas + mipmaps).
-  Pendiente: carga más rápida (Release, texturas más pequeñas o caché), el
-  recorte por alfa adelgaza las hojas lejanas (los mipmaps promedian el alfa;
-  se arregla escalando el alfa de cada nivel) y los mapas de normales
-  (`*_Normal.png`) sin usar.
+  Pendiente: carga más rápida (Release, texturas más pequeñas o caché) y los
+  mapas de normales (`*_Normal.png`) sin usar.
+  M5d hecho (asistente): las hojas lejanas ya no adelgazan. Los mipmaps
+  promedian también el alfa (una hoja de 1 píxel opaco queda en 0,25 en el
+  nivel 1) y con el umbral en 0,5 las copas lejanas perdían hojas. En los PS
+  Lit y Unlit, `alpha_for_cutoff`: `alfa * (1 + max(nivel, 0) * 0,25)` con
+  `nivel = tex.CalculateLevelOfDetail(smp, uv)` (recortado a los niveles que
+  hay: sin mipmaps, como el sprite de Iria, no cambia nada), solo para
+  comparar con el umbral; k = 0,25 del artículo de Ben Golus sobre alpha test.
+  Arreglo solo de shader: ni RHI ni texturas (la alternativa correcta, mipmaps
+  que conservan la cobertura, pide generar los niveles en CPU o con compute).
+  Función copiada en los dos PS (`luxel_embed_shaders` no sigue `#include`).
+  Comprobado con capturas antes/después: copas llenas, sin agujeros.
   Visto: Visual Studio dejó `.vs/CMakeWorkspaceSettings.json` con
   `"enableCMake": false` (sin configuraciones ni objetivos); se arregla con VS
   cerrado borrando `.vs` (es solo estado del IDE) o poniéndolo a `true`.

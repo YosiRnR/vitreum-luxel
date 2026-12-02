@@ -382,8 +382,11 @@ Decidido con el usuario:
       malla y un material por parte; material por nombre, textura
       `Textures/<material>.png`, hojas y flores de dos caras con recorte por
       alfa) y `Game::scatter_vegetation()` (semilla fija): tres filas de
-      árboles, arbustos, flores y hierba alrededor del camino. Con esto M5
-      queda completo.
+      árboles, arbustos, flores y hierba alrededor del camino.
+    - M5d (hecho): recorte por alfa con mipmaps. Los PS comparan con el umbral
+      `alfa * (1 + nivel_de_mip * 0,25)` (`CalculateLevelOfDetail`): los
+      niveles altos promedian el alfa y, sin compensar, las copas lejanas se
+      quedaban sin hojas. Con esto M5 queda completo.
 - **G. Juego "Iria 2.5D"** (`games/iria25d/`). Un juego pequeño sobre el
   motor para que sea él quien diga qué falta (y qué necesita la R6), en vez de
   inventarlo. Iria (sprite 2D) avanza en X por un mundo 3D con algo de
