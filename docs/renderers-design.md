@@ -378,7 +378,12 @@ Decidido con el usuario:
       culling `Back`/`None`), número = tipo * 2 + two_sided, también clave de
       orden. El PS Lit voltea la normal por detrás con `SV_IsFrontFace` (mismo
       criterio que el culling). Caso 44 de `test_deferred`.
-    - M5c: árboles, arbustos y flores de Quaternius en el juego.
+    - M5c (hecho): `NatureLibrary` en `games/iria25d/src/nature.*` (una
+      malla y un material por parte; material por nombre, textura
+      `Textures/<material>.png`, hojas y flores de dos caras con recorte por
+      alfa) y `Game::scatter_vegetation()` (semilla fija): tres filas de
+      árboles, arbustos, flores y hierba alrededor del camino. Con esto M5
+      queda completo.
 - **G. Juego "Iria 2.5D"** (`games/iria25d/`). Un juego pequeño sobre el
   motor para que sea él quien diga qué falta (y qué necesita la R6), en vez de
   inventarlo. Iria (sprite 2D) avanza en X por un mundo 3D con algo de

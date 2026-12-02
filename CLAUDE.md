@@ -1156,7 +1156,37 @@ Este proyecto es para APRENDER, no para conseguir código rápido. Eres mi tutor
   criterio que el culling, así que con el viewport invertido sigue siendo
   correcto. `test_deferred` 44 (los cuatro mezclados = 4 cambios de pipeline,
   quads vistos por detrás, sin avisos). No hay comprobación de píxeles: se verá
-  en el juego (M5c). Siguiente: M5c (vegetación de Quaternius en el juego).
+  en el juego (M5c).
+  M5c hecho (M5 completo; escrito por el asistente): vegetación de Quaternius
+  en `games/iria25d`. `src/nature.*`: `NatureLibrary` (Device + Renderer3D +
+  carpeta del pack) con `load(nombre)` -> `const PartedModel*` (cacheado por
+  nombre, `nullptr` y aviso si falla, sin reintentar; `unique_ptr` en un `map`
+  para que el puntero no cambie), `PartedModel { name, parts, vertex_count }`,
+  `ModelPart { material_name, Mesh, MaterialHandle }` y `submit(renderer,
+  modelo, matriz)` (todas las partes con la misma matriz). Un material POR
+  NOMBRE del pack, compartido (las variantes de arce comparten
+  `MapleTree_Bark`), textura `Textures/<material>.png` con mipmaps y sampler
+  lineal Repeat con anisotropía x8. Reglas en `material_style()`: `*_Leaves` y
+  `Flowers` = dos caras + `alpha_cutoff` 0,5; `Grass` (degradado RGB) = dos
+  caras; `None` (Grass_Large, sin UV) = verde liso de dos caras; el resto
+  (corteza, tronco, roca) opaco con culling. Los modelos vienen en metros y
+  apoyados en y = 0: sin `fit_model`, con escala 1 (árboles) o 1,5-1,6
+  (arbustos, flores, hierba: Iria mide ~2,3). `Game::scatter_vegetation()`:
+  `Scatter` (LCG de 64 bits con semilla fija; no `<random>`: sus
+  distribuciones dan números distintos en MSVC y clang) coloca tres filas de
+  árboles (z -5,5 / -9,5 / -14, la última en la niebla; 12 modelos: arce,
+  normal, abedul y pino 1-3), arbustos detrás del camino y unos pocos delante
+  (z 2,6-3,4, escala 1,2, nunca en |x| < 4: a z = 5 uno solo tapaba media
+  pantalla), y flores y hierba a los lados del camino (nunca encima), con giro
+  y tamaño al azar, esquivando props y rocas (`rock_position(i)`, compartida
+  con `render`). Sin ningún árbol vuelven los de cubo + esfera. Resultado: 112
+  plantas, 25 modelos, 12 materiales; 180 objetos y 3 pipelines en pantalla
+  (Lit, Lit de dos caras, Unlit), sin avisos de validación. Carga: 4,7 s en
+  Debug (sobre todo stb con los PNG de 2048 de las cortezas + mipmaps).
+  Pendiente: carga más rápida (Release, texturas más pequeñas o caché), el
+  recorte por alfa adelgaza las hojas lejanas (los mipmaps promedian el alfa;
+  se arregla escalando el alfa de cada nivel) y los mapas de normales
+  (`*_Normal.png`) sin usar.
   Visto: Visual Studio dejó `.vs/CMakeWorkspaceSettings.json` con
   `"enableCMake": false` (sin configuraciones ni objetivos); se arregla con VS
   cerrado borrando `.vs` (es solo estado del IDE) o poniéndolo a `true`.
