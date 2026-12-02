@@ -1019,6 +1019,29 @@ Este proyecto es para APRENDER, no para conseguir código rápido. Eres mi tutor
   el error apunte bien; en `as_int`, 2^63 - 1 no existe en double (se redondea a
   2^63): comparar con `<` contra la potencia de 2. `tests/test_json`: 13 casos.
   Siguiente: M5 y luego G4 (cargar los niveles de `tools/level_editor`).
+- En curso: hito GL (lector de glTF 2.0 en `luxel_3d`; diseño, reglas y sub-hitos
+  GL1-GL5 en `docs/gltf-design.md`). No lee ficheros: recibe los bytes del `.gltf`
+  o del `.glb` y pide lo externo con `gltf::LoadExternal` (`luxel/gltf.h`: URI sin
+  `%XX` -> bytes o `nullopt`); las imágenes no se decodifican (bytes o URI para la
+  aplicación). glTF ya es +Y arriba, mano derecha y antihorario: la V NO se
+  voltea. `luxel_3d` enlaza `luxel_json` en PRIVADO. Modelos de Khronos
+  (glTF-Sample-Assets) en `tests/assets/gltf/` (sin versionar).
+  GL1 hecho (contenedor y datos; `decode_base64` y `read_element` los escribió el
+  usuario, el resto el asistente): `luxel_3d/src/gltf_document.h` (`detail::`):
+  `split_glb` (cabecera, trozo JSON primero, BIN = buffer 0, desconocidos se
+  saltan, solo hasta `length`), `decode_data_uri`, `decode_uri_percent`,
+  `read_gltf_document` -> `GltfDocument` (árbol JSON, buffers recortados a
+  `byteLength`, `BufferView`, `Accessor` con `stride` ya resuelto; valida asset
+  2.x, `extensionsRequired` = error, rangos sin desbordar, `byteStride` 4-252 de
+  4 en 4, `normalized` solo 8/16 bits, `sparse` = error, columnas de matrices
+  alineadas a 4), `read_accessor_floats` (sin `bufferView` = ceros) y
+  `read_accessor_indices` (SCALAR u8/u16/u32 leídos como enteros). Errores:
+  `runtime_error("gltf: accessors[3]: ...")`. `tests/test_gltf` (caja blanca,
+  sin GPU, compila los `gltf_*.cpp` y enlaza `luxel_json`): 7 casos (`.glb` a
+  mano, base64/`data:`/`%XX`, `read_element`, documento en `.gltf` y `.glb`, 30
+  errores, callback, y los 9 ficheros de Khronos contra los `min`/`max` de sus
+  accessors). Trampa vista: un `string_view` de `split_glb` sobre un `.glb`
+  temporal queda colgando. Siguiente: GL2 (primitivas -> `MeshData`).
 - En curso: hito G, el juego "Iria 2.5D" (`games/iria25d/`, fuera de `tests/`:
   es una aplicación). Iria avanza en X con algo de profundidad en Z; plan
   G1-G3 en `docs/renderers-design.md`. Más adelante, añadir a Elia (la
