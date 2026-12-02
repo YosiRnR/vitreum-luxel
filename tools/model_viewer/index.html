@@ -1,0 +1,652 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Visor de modelos</title>
+<!--
+  Visor rápido de modelos (OBJ + MTL, glTF, GLB) para explorar packs de recursos.
+  Herramienta auxiliar, NO es parte del motor: aquí sí se usa three.js (desde CDN).
+  Ábrelo con Chrome o Edge (doble clic en el fichero vale). Ver README.md.
+-->
+<style>
+  :root { --bg:#1e2126; --panel:#262a31; --line:#353a43; --text:#d8dce3; --dim:#8a92a0; --accent:#5aa9ff; }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { margin:0; height:100%; background:var(--bg); color:var(--text);
+    font: 13px/1.4 system-ui, "Segoe UI", sans-serif; }
+  body { display:grid; grid-template-columns: 330px 1fr; overflow:hidden; }
+  aside { display:flex; flex-direction:column; min-height:0; background:var(--panel); border-right:1px solid var(--line); }
+  .bar { display:flex; flex-wrap:wrap; gap:6px; padding:10px; }
+  button, .btn { background:#323844; color:var(--text); border:1px solid #444b57; border-radius:4px;
+    padding:5px 9px; font:inherit; cursor:pointer; }
+  button:hover, .btn:hover { background:#3b4250; }
+  #rootName { padding:0 10px 6px; color:var(--dim); word-break:break-all; }
+  #filter { margin:0 10px 8px; padding:5px 8px; background:#1b1e23; color:var(--text);
+    border:1px solid #444b57; border-radius:4px; font:inherit; }
+  #list { list-style:none; margin:0; padding:0 0 10px; overflow:auto; flex:1; outline:none; }
+  #list li { padding:3px 10px; cursor:default; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  #list li .dir { color:var(--dim); margin-left:6px; font-size:11px; }
+  #list li .ext { color:var(--dim); font-size:11px; }
+  #list li:hover { background:#2f343d; }
+  #list li.sel { background:#34415a; }
+  #list li.loaded { color:var(--accent); font-weight:600; }
+  main { position:relative; min-width:0; }
+  canvas { display:block; width:100%; height:100%; }
+  .overlay { position:absolute; background:rgba(20,22,26,.82); border:1px solid var(--line);
+    border-radius:6px; padding:8px 10px; }
+  #info { top:10px; left:10px; max-width:min(560px, 60%); max-height:calc(100% - 60px); overflow:auto; }
+  #info:empty { display:none; }
+  #info h3 { margin:0 0 4px; font-size:14px; }
+  #info table { border-collapse:collapse; }
+  #info td { padding:1px 8px 1px 0; vertical-align:top; }
+  #info .k { color:var(--dim); }
+  #info .warn { color:#ffb057; }
+  #tools { top:10px; right:10px; display:flex; flex-direction:column; gap:4px; }
+  #tools label { display:flex; gap:6px; align-items:center; }
+  #tools input[type=range] { width:90px; }
+  #status { bottom:10px; left:10px; color:var(--dim); }
+  #help { bottom:10px; right:10px; color:var(--dim); font-size:12px; }
+  #drop { position:absolute; inset:0; display:none; place-items:center; font-size:20px;
+    background:rgba(90,169,255,.15); border:3px dashed var(--accent); pointer-events:none; }
+  body.dragging #drop { display:grid; }
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<aside>
+  <div class="bar">
+    <button id="btnPick" title="Elegir carpeta (Chrome/Edge)">Abrir carpeta…</button>
+    <button id="btnReopen" hidden></button>
+    <label class="btn" title="Para navegadores sin showDirectoryPicker">Alternativa…
+      <input id="dirInput" type="file" webkitdirectory multiple hidden></label>
+  </div>
+  <div id="rootName">Ninguna carpeta abierta. También puedes arrastrar una carpeta aquí.</div>
+  <input id="filter" placeholder="Filtrar por nombre…  (↑/↓ cambia de modelo)">
+  <ul id="list" tabindex="0"></ul>
+</aside>
+<main>
+  <canvas id="c"></canvas>
+  <div id="info" class="overlay"></div>
+  <div id="tools" class="overlay">
+    <label><input type="checkbox" id="optDouble" checked> Dos caras</label>
+    <label title="Recorte por alfa de los materiales OBJ con textura (0 = apagado)">
+      Recorte alfa <input type="range" id="optCutoff" min="0" max="0.95" step="0.05" value="0.5">
+      <span id="cutoffVal">0.50</span></label>
+    <label><input type="checkbox" id="optNormal" checked> Normal maps</label>
+    <label><input type="checkbox" id="optWire"> Alambre</label>
+    <label><input type="checkbox" id="optGrid" checked> Rejilla</label>
+    <label><input type="checkbox" id="optLight"> Fondo claro</label>
+    <label id="animRow" hidden>Animación <select id="animSel"></select></label>
+  </div>
+  <div id="status" class="overlay">Listo.</div>
+  <div id="help" class="overlay">Izq: girar · Der/Mayús: desplazar · Rueda: zoom · F: encuadrar · I: ocultar info</div>
+  <div id="drop">Suelta la carpeta</div>
+</main>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
+import { MTLLoader } from 'three/addons/loaders/MTLLoader.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
+import { TGALoader } from 'three/addons/loaders/TGALoader.js';
+import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
+
+const $ = id => document.getElementById(id);
+
+// ---------------------------------------------------------------------------
+// Sistema de ficheros virtual: la carpeta elegida, en memoria.
+// files: ruta relativa en minúsculas -> { path (original), file: File }
+// Los cargadores de three piden URLs "vfs/<ruta>"; el urlModifier las cambia
+// por blob: URLs del File correspondiente.
+// ---------------------------------------------------------------------------
+let files = new Map();
+let imagesByStem = new Map();          // nombre sin extensión -> [entradas]
+const blobUrls = new Map();            // ruta -> blob url
+const blobToPath = new Map();          // blob url -> ruta (para mostrar qué textura es)
+const missing = new Set();
+const IMG_EXT = ['png', 'jpg', 'jpeg', 'tga', 'webp'];
+const MODEL_EXT = ['obj', 'gltf', 'glb'];
+
+function normPath(p) {
+  const out = [];
+  for (const s of p.replace(/\\/g, '/').split('/')) {
+    if (s === '' || s === '.') continue;
+    if (s === '..') out.pop(); else out.push(s);
+  }
+  return out.join('/');
+}
+const dirOf = p => p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '';
+const baseOf = p => p.slice(p.lastIndexOf('/') + 1);
+const stemOf = n => n.replace(/\.[^./]*$/, '');
+const extOf = n => (n.match(/\.([^./]*)$/)?.[1] ?? '').toLowerCase();
+const join = (d, n) => normPath(d ? d + '/' + n : n);
+const vfsDir = d => 'vfs/' + (d ? d + '/' : '');
+
+// Busca un fichero referenciado desde `fromDir`. Si la ruta no existe (rutas
+// absolutas del exportador, carpetas movidas...), prueba por nombre en toda la
+// carpeta y se queda con la ruta más corta.
+function findFile(ref, fromDir) {
+  let clean = ref.replace(/\\/g, '/');
+  try { clean = decodeURIComponent(clean); } catch { /* deja la ruta tal cual */ }
+  const exact = files.get(join(fromDir, clean).toLowerCase());
+  if (exact) return exact;
+  const b = baseOf(clean).toLowerCase();
+  let best = null;
+  for (const [key, e] of files)
+    if (baseOf(key) === b && (!best || key.length < best.key.length)) best = { key, e };
+  return best?.e ?? null;
+}
+
+// Textura por nombre de material (packs como el de Quaternius, cuyo .mtl no
+// nombra texturas): primero en carpetas cercanas, luego en cualquier sitio.
+function findTextureByName(candidates, modelDir) {
+  const near = [modelDir, join(modelDir, 'textures'), join(dirOf(modelDir), 'textures'), dirOf(modelDir)]
+    .map(d => d.toLowerCase());
+  for (const c of candidates)
+    for (const d of near)
+      for (const ext of IMG_EXT) {
+        const e = files.get((d ? d + '/' : '') + c + '.' + ext);
+        if (e) return e;
+      }
+  for (const c of candidates) {
+    const list = imagesByStem.get(c);
+    if (list?.length) return list.reduce((a, b) => (b.path.length < a.path.length ? b : a));
+  }
+  return null;
+}
+function diffuseCandidates(name) {
+  const n = name.toLowerCase();
+  return [n, n + 's', n + '_basecolor', n + '_albedo', n + '_diffuse', n + '_color', n + '_col'];
+}
+function normalCandidates(name) {
+  const n = name.toLowerCase();
+  return [n + '_normal', n + '_normalgl', n + '_nrm', n + '_nor', n + '_n'];
+}
+
+function blobUrl(entry) {
+  let u = blobUrls.get(entry.path);
+  if (!u) {
+    u = URL.createObjectURL(entry.file);
+    blobUrls.set(entry.path, u);
+    blobToPath.set(u, entry.path);
+  }
+  return u;
+}
+
+const manager = new THREE.LoadingManager();
+manager.setURLModifier(url => {
+  if (!url.startsWith('vfs/')) return url;
+  const rel = url.slice(4);
+  const e = findFile(rel, '');
+  if (!e) { missing.add(rel); return url; }
+  return blobUrl(e);
+});
+manager.addHandler(/\.tga$/i, new TGALoader(manager));
+manager.onLoad = () => refreshInfo();
+
+function setFiles(list, label) {
+  for (const u of blobUrls.values()) URL.revokeObjectURL(u);
+  blobUrls.clear(); blobToPath.clear();
+  files = new Map(); imagesByStem = new Map();
+  const models = [];
+  for (const { path, file } of list) {
+    const p = normPath(path);
+    const e = { path: p, file };
+    files.set(p.toLowerCase(), e);
+    const ext = extOf(p);
+    if (IMG_EXT.includes(ext)) {
+      const s = stemOf(baseOf(p)).toLowerCase();
+      if (!imagesByStem.has(s)) imagesByStem.set(s, []);
+      imagesByStem.get(s).push(e);
+    }
+    if (MODEL_EXT.includes(ext)) models.push(e);
+  }
+  models.sort((a, b) => a.path.localeCompare(b.path, 'es', { numeric: true }));
+  state.models = models;
+  state.root = label;
+  $('rootName').textContent = `${label} — ${models.length} modelos, ${files.size} ficheros`;
+  renderList();
+  // Vuelve a cargar el último modelo visto si sigue ahí.
+  const last = safeGet('mv.lastModel');
+  const i = state.filtered.findIndex(m => m.path === last);
+  if (i >= 0) select(i, true);
+}
+
+// ---------------------------------------------------------------------------
+// Elegir carpeta: showDirectoryPicker (Chrome/Edge), <input webkitdirectory>
+// o arrastrar y soltar. La última carpeta se recuerda en IndexedDB.
+// ---------------------------------------------------------------------------
+async function scanHandle(dir, prefix, out) {
+  for await (const [name, h] of dir.entries()) {
+    const p = prefix ? prefix + '/' + name : name;
+    if (h.kind === 'directory') await scanHandle(h, p, out);
+    else out.push({ path: p, file: await h.getFile() });
+  }
+}
+async function openHandle(handle) {
+  setStatus(`Leyendo ${handle.name}…`);
+  const list = [];
+  await scanHandle(handle, '', list);
+  setFiles(list, handle.name);
+  setStatus(`Carpeta ${handle.name} abierta.`);
+  try { await idb('readwrite', s => s.put(handle, 'lastDir')); } catch { /* sin IndexedDB: no se recuerda */ }
+  showReopen(handle);
+}
+
+$('btnPick').onclick = async () => {
+  if (!window.showDirectoryPicker) {
+    setStatus('Este navegador no tiene showDirectoryPicker: usa "Alternativa…".');
+    return;
+  }
+  try { await openHandle(await window.showDirectoryPicker({ id: 'model-viewer', mode: 'read' })); }
+  catch (e) { if (e.name !== 'AbortError') setStatus('Error: ' + e.message); }
+};
+$('dirInput').onchange = e => {
+  const fl = [...e.target.files];
+  if (!fl.length) return;
+  const root = fl[0].webkitRelativePath.split('/')[0];
+  setFiles(fl.map(f => ({ path: f.webkitRelativePath.split('/').slice(1).join('/'), file: f })), root);
+  setStatus(`Carpeta ${root} abierta.`);
+};
+
+function idb(mode, fn) {
+  return new Promise((resolve, reject) => {
+    const r = indexedDB.open('model-viewer', 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('kv');
+    r.onerror = () => reject(r.error);
+    r.onsuccess = () => {
+      const tx = r.result.transaction('kv', mode);
+      const req = fn(tx.objectStore('kv'));
+      tx.oncomplete = () => resolve(req?.result);
+      tx.onerror = () => reject(tx.error);
+    };
+  });
+}
+function showReopen(handle) {
+  const b = $('btnReopen');
+  b.hidden = false;
+  b.textContent = `Reabrir «${handle.name}»`;
+  b.onclick = async () => {
+    try {
+      if ((await handle.requestPermission({ mode: 'read' })) === 'granted') await openHandle(handle);
+    } catch (e) { setStatus('No se pudo reabrir: ' + e.message); }
+  };
+}
+idb('readonly', s => s.get('lastDir')).then(h => { if (h) showReopen(h); }).catch(() => {});
+
+addEventListener('dragover', e => { e.preventDefault(); document.body.classList.add('dragging'); });
+addEventListener('dragleave', e => { if (!e.relatedTarget) document.body.classList.remove('dragging'); });
+addEventListener('drop', async e => {
+  e.preventDefault();
+  document.body.classList.remove('dragging');
+  const item = [...e.dataTransfer.items].find(i => i.kind === 'file');
+  const h = await item?.getAsFileSystemHandle?.();
+  if (h?.kind === 'directory') await openHandle(h);
+  else setStatus('Suelta una carpeta (Chrome/Edge).');
+});
+
+// ---------------------------------------------------------------------------
+// Lista de modelos
+// ---------------------------------------------------------------------------
+const state = { models: [], filtered: [], sel: -1, loadedPath: null, root: '' };
+
+function renderList() {
+  const q = $('filter').value.trim().toLowerCase();
+  state.filtered = state.models.filter(m => m.path.toLowerCase().includes(q));
+  const selPath = state.filtered[state.sel]?.path;
+  $('list').replaceChildren(...state.filtered.map((m, i) => {
+    const li = document.createElement('li');
+    li.dataset.i = i;
+    const name = document.createElement('span'); name.textContent = stemOf(baseOf(m.path));
+    const ext = document.createElement('span'); ext.className = 'ext'; ext.textContent = '.' + extOf(m.path);
+    const dir = document.createElement('span'); dir.className = 'dir'; dir.textContent = dirOf(m.path);
+    li.append(name, ext, dir);
+    li.title = m.path;
+    if (m.path === state.loadedPath) li.classList.add('loaded');
+    return li;
+  }));
+  state.sel = state.filtered.findIndex(m => m.path === selPath);
+  markSel();
+}
+function markSel() {
+  for (const li of $('list').children) li.classList.toggle('sel', +li.dataset.i === state.sel);
+  $('list').children[state.sel]?.scrollIntoView({ block: 'nearest' });
+}
+function select(i, load) {
+  if (!state.filtered.length) return;
+  state.sel = Math.max(0, Math.min(state.filtered.length - 1, i));
+  markSel();
+  if (load) loadModel(state.filtered[state.sel]);
+}
+$('filter').oninput = renderList;
+$('list').onclick = e => { const li = e.target.closest('li'); if (li) select(+li.dataset.i, false); };
+$('list').ondblclick = e => { const li = e.target.closest('li'); if (li) select(+li.dataset.i, true); };
+addEventListener('keydown', e => {
+  const inFilter = e.target === $('filter');
+  if (e.target.tagName === 'INPUT' && !inFilter) return;
+  if (e.target.tagName === 'SELECT') return;
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    e.preventDefault();
+    select(state.sel + (e.key === 'ArrowDown' ? 1 : -1), true);
+  } else if (e.key === 'Enter') {
+    select(state.sel < 0 ? 0 : state.sel, true);
+  } else if (!inFilter && (e.key === 'f' || e.key === 'F')) {
+    if (current) frame(current);
+  } else if (!inFilter && (e.key === 'i' || e.key === 'I')) {
+    $('info').hidden = !$('info').hidden;
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Escena
+// ---------------------------------------------------------------------------
+const canvas = $('c');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+renderer.setPixelRatio(devicePixelRatio);
+const maxAniso = renderer.capabilities.getMaxAnisotropy();
+const scene = new THREE.Scene();
+const BG_DARK = new THREE.Color(0x2b2f36), BG_LIGHT = new THREE.Color(0xc9ced6);
+scene.background = BG_DARK;
+const camera = new THREE.PerspectiveCamera(45, 1, 0.01, 1000);
+camera.position.set(3, 2, 4);
+scene.add(camera);
+const controls = new OrbitControls(camera, canvas);
+controls.enableDamping = true;
+
+scene.add(new THREE.HemisphereLight(0xdde8ff, 0x51473c, 1.6));
+// Luz "de linterna": va con la cámara (arriba a la izquierda) y apunta al
+// centro del modelo, así siempre se ve la cara que miras.
+const sun = new THREE.DirectionalLight(0xffffff, 2.2);
+sun.position.set(-1, 1.5, 0.5);
+camera.add(sun);
+scene.add(sun.target);
+
+let grid = null, axes = null;
+function makeGrid(maxDim) {
+  if (grid) { scene.remove(grid); grid.geometry.dispose(); grid.material.dispose(); }
+  if (axes) { scene.remove(axes); axes.geometry.dispose(); axes.material.dispose(); }
+  const cell = Math.pow(10, Math.round(Math.log10(Math.max(maxDim, 1e-6) / 5)));
+  const cells = 40;
+  grid = new THREE.GridHelper(cell * cells, cells, 0x6a7080, 0x434852);
+  axes = new THREE.AxesHelper(cell * 2);
+  grid.visible = axes.visible = $('optGrid').checked;
+  scene.add(grid, axes);
+  return cell;
+}
+let gridCell = makeGrid(5);
+
+function resize() {
+  const w = canvas.clientWidth, h = canvas.clientHeight;
+  if (canvas.width !== Math.floor(w * devicePixelRatio) || canvas.height !== Math.floor(h * devicePixelRatio)) {
+    renderer.setSize(w, h, false);
+    camera.aspect = w / Math.max(h, 1);
+    camera.updateProjectionMatrix();
+  }
+}
+const clock = new THREE.Clock();
+let mixer = null;
+renderer.setAnimationLoop(() => {
+  resize();
+  const dt = clock.getDelta();
+  mixer?.update(dt);
+  controls.update();
+  renderer.render(scene, camera);
+});
+
+function frame(obj) {
+  const box = new THREE.Box3().setFromObject(obj);
+  if (box.isEmpty()) return;
+  const center = box.getCenter(new THREE.Vector3());
+  const radius = box.getSize(new THREE.Vector3()).length() / 2 || 1;
+  const fov = THREE.MathUtils.degToRad(camera.fov) / 2;
+  const fit = Math.min(Math.tan(fov), Math.tan(fov) * camera.aspect);
+  const dist = radius / Math.sin(Math.atan(fit)) * 1.05;
+  const dir = new THREE.Vector3(0.9, 0.55, 1.4).normalize();
+  camera.position.copy(center).addScaledVector(dir, dist);
+  camera.near = dist / 200;
+  camera.far = dist * 200;
+  camera.updateProjectionMatrix();
+  controls.target.copy(center);
+  sun.target.position.copy(center);
+  controls.update();
+}
+
+// ---------------------------------------------------------------------------
+// Carga de modelos
+// ---------------------------------------------------------------------------
+const draco = new DRACOLoader().setDecoderPath('https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/libs/draco/gltf/');
+let current = null, currentInfo = null, loadToken = 0;
+
+function loadTexture(entry, srgb) {
+  const url = 'vfs/' + entry.path;
+  const loader = manager.getHandler(url) ?? new THREE.TextureLoader(manager);
+  const t = loader.load(url);
+  t.name = entry.path;
+  t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+  t.anisotropy = maxAniso;
+  return t;
+}
+
+function countObjFile(text) {
+  const c = { v: 0, vt: 0, vn: 0, f: 0, tri: 0 };
+  for (const line of text.split('\n')) {
+    const w = line.trimStart();
+    if (w.startsWith('v ')) c.v++;
+    else if (w.startsWith('vt ')) c.vt++;
+    else if (w.startsWith('vn ')) c.vn++;
+    else if (w.startsWith('f ')) { c.f++; c.tri += Math.max(0, w.trim().split(/\s+/).length - 3); }
+  }
+  return c;
+}
+
+async function loadObj(entry, dir, info) {
+  const text = await entry.file.text();
+  info.objCounts = countObjFile(text);
+  const loader = new OBJLoader(manager);
+  const libs = [...text.matchAll(/^[ \t]*mtllib[ \t]+(.+?)[ \t]*$/gm)].map(m => m[1]);
+  info.mtl = [];
+  for (const lib of libs) {
+    const e = findFile(lib, dir);
+    if (!e) { info.mtl.push(`${lib} (no encontrado)`); continue; }
+    info.mtl.push(e.path);
+    if (info.mtl.length > 1) continue;           // OBJLoader admite un solo .mtl
+    const creator = new MTLLoader(manager).parse(await e.file.text(), vfsDir(dirOf(e.path)));
+    creator.preload();
+    loader.setMaterials(creator);
+  }
+  const root = loader.parse(text);
+  // Materiales sin textura en el .mtl: buscarla por el nombre del material.
+  const seen = new Set();
+  root.traverse(o => {
+    if (!o.isMesh) return;
+    for (const m of [o.material].flat()) {
+      if (seen.has(m)) continue;
+      seen.add(m);
+      m.userData.fromObj = true;
+      if (!m.map && m.name) {
+        const t = findTextureByName(diffuseCandidates(m.name), dir);
+        if (t) {
+          m.map = loadTexture(t, true);
+          m.color?.set(0xffffff);              // Kd 0,64 de Blender oscurecería la textura
+          m.userData.autoTex = true;
+        }
+      } else if (m.map) {
+        m.map.colorSpace = THREE.SRGBColorSpace;
+        m.map.anisotropy = maxAniso;
+      }
+      if (!m.normalMap && m.name && 'normalMap' in m) {
+        const n = findTextureByName(normalCandidates(m.name), dir);
+        if (n) m.normalMap = loadTexture(n, false);
+      }
+      if (m.normalMap) m.userData.normalMap = m.normalMap;
+    }
+  });
+  return { root, clips: [] };
+}
+
+async function loadGltf(entry, dir) {
+  const loader = new GLTFLoader(manager).setDRACOLoader(draco).setMeshoptDecoder(MeshoptDecoder);
+  const data = extOf(entry.path) === 'glb' ? await entry.file.arrayBuffer() : await entry.file.text();
+  const g = await new Promise((res, rej) => loader.parse(data, vfsDir(dir), res, rej));
+  g.scene.traverse(o => {
+    if (o.isMesh) for (const m of [o.material].flat()) if (m.normalMap) m.userData.normalMap = m.normalMap;
+  });
+  return { root: g.scene, clips: g.animations ?? [] };
+}
+
+function disposeObject(root) {
+  root.traverse(o => {
+    o.geometry?.dispose();
+    for (const m of [o.material ?? []].flat()) {
+      for (const v of Object.values(m)) if (v?.isTexture) v.dispose();
+      m.dispose();
+    }
+  });
+}
+
+async function loadModel(entry) {
+  const token = ++loadToken;
+  setStatus(`Cargando ${entry.path}…`);
+  missing.clear();
+  const dir = dirOf(entry.path);
+  const info = { path: entry.path, type: extOf(entry.path) };
+  const t0 = performance.now();
+  try {
+    const { root, clips } = info.type === 'obj' ? await loadObj(entry, dir, info) : await loadGltf(entry, dir);
+    if (token !== loadToken) { disposeObject(root); return; }
+    if (current) { scene.remove(current); disposeObject(current); }
+    mixer?.stopAllAction(); mixer = null;
+    current = root; currentInfo = info;
+    scene.add(root);
+    applyOptions();
+    setupAnimations(root, clips);
+    const size = new THREE.Box3().setFromObject(root).getSize(new THREE.Vector3());
+    gridCell = makeGrid(Math.max(size.x, size.y, size.z));
+    frame(root);
+    state.loadedPath = entry.path;
+    safeSet('mv.lastModel', entry.path);
+    for (const li of $('list').children)
+      li.classList.toggle('loaded', state.filtered[+li.dataset.i]?.path === entry.path);
+    setStatus(`${entry.path} cargado en ${(performance.now() - t0).toFixed(0)} ms.`);
+    refreshInfo();
+  } catch (e) {
+    if (token !== loadToken) return;
+    console.error(e);
+    setStatus(`Error al cargar ${entry.path}: ${e.message ?? e}`);
+  }
+}
+
+function setupAnimations(root, clips) {
+  const sel = $('animSel');
+  $('animRow').hidden = !clips.length;
+  sel.replaceChildren(...[{ name: '(ninguna)' }, ...clips].map((c, i) => new Option(c.name || `clip ${i}`, i - 1)));
+  if (!clips.length) return;
+  mixer = new THREE.AnimationMixer(root);
+  sel.value = 0;
+  const play = () => {
+    mixer.stopAllAction();
+    const i = +sel.value;
+    if (i >= 0) mixer.clipAction(clips[i]).play();
+  };
+  sel.onchange = play;
+  play();
+}
+
+// ---------------------------------------------------------------------------
+// Opciones de vista
+// ---------------------------------------------------------------------------
+function forEachMaterial(fn) {
+  current?.traverse(o => { if (o.isMesh) for (const m of [o.material].flat()) fn(m); });
+}
+function applyOptions() {
+  const dbl = $('optDouble').checked, cut = +$('optCutoff').value;
+  const wire = $('optWire').checked, nrm = $('optNormal').checked;
+  forEachMaterial(m => {
+    if (m.userData.origSide === undefined) m.userData.origSide = m.side;
+    m.side = dbl ? THREE.DoubleSide : m.userData.origSide;
+    if (m.userData.fromObj) m.alphaTest = m.map ? cut : 0;
+    m.wireframe = wire;
+    if ('normalMap' in m) m.normalMap = nrm ? (m.userData.normalMap ?? null) : null;
+    m.needsUpdate = true;
+  });
+}
+for (const id of ['optDouble', 'optCutoff', 'optWire', 'optNormal'])
+  $(id).addEventListener('input', () => { $('cutoffVal').textContent = (+$('optCutoff').value).toFixed(2); applyOptions(); });
+$('optGrid').onchange = () => { grid.visible = axes.visible = $('optGrid').checked; };
+$('optLight').onchange = () => { scene.background = $('optLight').checked ? BG_LIGHT : BG_DARK; };
+
+// ---------------------------------------------------------------------------
+// Panel de información
+// ---------------------------------------------------------------------------
+function texLabel(t) {
+  if (!t) return null;
+  const p = blobToPath.get(t.image?.currentSrc || t.image?.src) || t.name;
+  return p ? baseOf(p) : '(incrustada)';
+}
+const fmt = n => n.toLocaleString('es-ES');
+const num = n => (Math.abs(n) >= 100 ? n.toFixed(1) : n.toFixed(3));
+function esc(s) { return String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
+
+function refreshInfo() {
+  if (!current || !currentInfo) { $('info').replaceChildren(); return; }
+  let verts = 0, tris = 0, meshes = 0;
+  const mats = new Map();
+  const addMat = (m, n) => { const r = mats.get(m) ?? { tris: 0 }; r.tris += n; mats.set(m, r); };
+  current.traverse(o => {
+    if (!o.isMesh) return;
+    meshes++;
+    const g = o.geometry, inst = o.isInstancedMesh ? o.count : 1;
+    const pc = g.attributes.position?.count ?? 0, ic = g.index ? g.index.count : pc;
+    verts += pc * inst; tris += ic / 3 * inst;
+    if (Array.isArray(o.material) && g.groups.length)
+      for (const gr of g.groups) addMat(o.material[gr.materialIndex], Math.min(gr.count, ic - gr.start) / 3 * inst);
+    else addMat([o.material].flat()[0], ic / 3 * inst);
+  });
+  const box = new THREE.Box3().setFromObject(current);
+  const s = box.getSize(new THREE.Vector3());
+  const i = currentInfo;
+  let h = `<h3>${esc(baseOf(i.path))}</h3><table>`;
+  h += `<tr><td class=k>Ruta</td><td>${esc(i.path)}</td></tr>`;
+  h += `<tr><td class=k>Mallas</td><td>${fmt(meshes)}</td></tr>`;
+  h += `<tr><td class=k>Vértices</td><td>${fmt(verts)} <span class=k>(GPU, tal como los deja el cargador)</span></td></tr>`;
+  h += `<tr><td class=k>Triángulos</td><td>${fmt(Math.round(tris))}</td></tr>`;
+  if (i.objCounts) {
+    const c = i.objCounts;
+    h += `<tr><td class=k>En el .obj</td><td>${fmt(c.v)} v · ${fmt(c.vt)} vt · ${fmt(c.vn)} vn · ${fmt(c.f)} caras (${fmt(c.tri)} triángulos)</td></tr>`;
+  }
+  if (i.mtl) h += `<tr><td class=k>.mtl</td><td>${i.mtl.length ? esc(i.mtl.join(', ')) : '—'}</td></tr>`;
+  h += `<tr><td class=k>Caja</td><td>${num(s.x)} × ${num(s.y)} × ${num(s.z)} <span class=k>(x × y × z)</span></td></tr>`;
+  h += `<tr><td class=k>Mín / máx</td><td>(${[box.min.x, box.min.y, box.min.z].map(num).join(', ')}) / (${[box.max.x, box.max.y, box.max.z].map(num).join(', ')})</td></tr>`;
+  h += `<tr><td class=k>Rejilla</td><td>celdas de ${gridCell} u</td></tr>`;
+  h += `<tr><td class=k>Materiales</td><td>${mats.size}</td></tr></table><table>`;
+  for (const [m, r] of mats) {
+    const tex = texLabel(m.map);
+    const parts = [tex ? `${esc(tex)}${m.userData.autoTex ? ' <span class=k>(por nombre)</span>' : ''}` : '<span class=k>sin textura</span>'];
+    if (m.userData.normalMap) parts.push(`normal: ${esc(texLabel(m.userData.normalMap))}`);
+    if (m.alphaTest > 0) parts.push(`recorte ${m.alphaTest.toFixed(2)}`);
+    if (m.transparent) parts.push('transparente');
+    if (m.color && !m.map) parts.push(`color #${m.color.getHexString()}`);
+    h += `<tr><td>${esc(m.name || '(sin nombre)')}</td><td class=k>${fmt(Math.round(r.tris))} tri</td><td>${parts.join(' · ')}</td></tr>`;
+  }
+  h += '</table>';
+  if (missing.size) h += `<div class=warn>No encontrados: ${esc([...missing].join(', '))}</div>`;
+  $('info').innerHTML = h;
+}
+
+function setStatus(t) { $('status').textContent = t; }
+function safeGet(k) { try { return localStorage.getItem(k); } catch { return null; } }
+function safeSet(k, v) { try { localStorage.setItem(k, v); } catch { /* sin almacenamiento */ } }
+
+// Enganche para pruebas automáticas desde la consola (no hace falta para usarlo).
+window.__viewer = { setFiles, loadPath: p => { const i = state.filtered.findIndex(m => m.path === p); select(i, true); } };
+</script>
+</body>
+</html>
