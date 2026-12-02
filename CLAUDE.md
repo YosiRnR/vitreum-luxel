@@ -37,6 +37,8 @@ Este proyecto es para APRENDER, no para conseguir código rápido. Eres mi tutor
   (hito M) y el juego `games/iria25d` (hito G).
 - Librería de UI (`luxel_ui`, widgets *retained* redibujados enteros en cada
   frame) y sus hitos (U1-U5) en `docs/ui-design.md`.
+- Lector de JSON propio (`luxel_json`, solo std: texto -> árbol de `Value`), hito J,
+  en `docs/json-design.md`; lo usarán los niveles del juego (G4) y glTF.
 - Rasterizador de TrueType propio (`luxel_ttf`, solo std: bytes -> atlas) y sus
   hitos (T1-T6) en `docs/ttf-design.md`; parte del código antiguo del usuario en
   `truetype/` (sin versionar, se queda como referencia).
@@ -997,6 +999,26 @@ Este proyecto es para APRENDER, no para conseguir código rápido. Eres mi tutor
   Pendiente del hito M: `.mtl` (colores y texturas por material del fichero),
   varios objetos/grupos por fichero como mallas separadas y que `test_1`
   elija el fichero (`open_file_dialog` ya existe en vitreum).
+- Hecho: hito J (JSON; diseño y decisiones en `docs/json-design.md`). Biblioteca
+  `luxel_json/` (namespace `luxel::json`, solo std, no lee ficheros; en el
+  CMakeLists raíz tras `luxel_ttf`). El parser (`src/json.cpp`) y los accesores
+  los escribió el usuario; el CMake y los tests, el asistente. `parse(texto)` ->
+  `ParseResult` (valor O primer error con offset, línea y columna del byte
+  culpable). `Value` = variant (null, bool, double, string, `Array` = vector,
+  `Object` = vector de pares, conserva el orden); `find(clave)`; accesores sin
+  valores por defecto ocultos: `as_object`/`as_array` (puntero),
+  `as_number`/`as_bool`/`as_string` (`optional`; la cadena es un `string_view`
+  dentro del `Value`) y `as_int<T>` (entero y que quepa en T; sin `bool`). Lo
+  obligatorio lo decide quien lee (G4: `require_*` en el juego). Decisiones:
+  claves repetidas = error, BOM solo al principio, anidamiento máximo 128
+  (`DepthGuard` RAII), gramática estricta de números con `from_chars`
+  (`1e400` = error, -0 con signo, > 2^53 pierde precisión), `\uXXXX` con pares
+  sustitutos, controles sin escapar = error, UTF-8 sin escapar sin validar
+  (abierto). Trampas vistas: `std::isdigit` con un `char` negativo (`[á]`)
+  aborta en Debug; comprobar el byte con `peek()` ANTES de consumirlo para que
+  el error apunte bien; en `as_int`, 2^63 - 1 no existe en double (se redondea a
+  2^63): comparar con `<` contra la potencia de 2. `tests/test_json`: 13 casos.
+  Siguiente: M5 y luego G4 (cargar los niveles de `tools/level_editor`).
 - En curso: hito G, el juego "Iria 2.5D" (`games/iria25d/`, fuera de `tests/`:
   es una aplicación). Iria avanza en X con algo de profundidad en Z; plan
   G1-G3 en `docs/renderers-design.md`. Más adelante, añadir a Elia (la

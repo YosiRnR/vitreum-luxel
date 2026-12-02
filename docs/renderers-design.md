@@ -261,8 +261,8 @@ Decidido con el usuario:
     desplaza en un panel, con recortes anidados.
   - Con esto R4 queda completo.
 - **R5. 3D**: depth buffer, `Mesh`, materiales, una luz direccional. Después,
-  carga de modelos (OBJ a mano; glTF necesita un parser de JSON, otro posible
-  hito). Decisiones: la textura de profundidad es de la aplicación (sirve igual
+  carga de modelos (OBJ a mano; glTF necesita un parser de JSON: hecho en el hito J,
+  `docs/json-design.md`). Decisiones: la textura de profundidad es de la aplicación (sirve igual
   para render a textura y sombras; se rehace al redimensionar, la destrucción
   diferida lo cubre) y la cara frontal es la antihoraria vista desde la cámara
   en el NDC de luxel. `perspective` ya da Z en [0, 1] y +Y arriba.
