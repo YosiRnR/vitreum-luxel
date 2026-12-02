@@ -1065,7 +1065,17 @@ Este proyecto es para APRENDER, no para conseguir código rápido. Eres mi tutor
   `KHR_texture_transform` ignorada, textura sin `source`). `src/gltf_material.cpp`;
   `load_gltf` en `src/gltf_model.cpp`. `test_gltf`: 14 casos (12-14). Trampa
   vista: `"vac\xC3\xADa"` no compila (la `a` alarga el escape hexadecimal): partir
-  el literal. Siguiente: GL4 (nodos, TRS/matriz, escena, `instances()`).
+  el literal.
+  GL4 hecho (nodos y escenas; escrito por el asistente): `gltf::Node` (`local` =
+  `math::Matrix4x4`: `matrix` copiada tal cual, porque glTF también va por columnas,
+  o `T * R * S` con el cuaternión normalizado; mezclar las dos = error), `gltf::Scene`
+  (raíces), `Model::nodes/scenes/scene`, `gltf::rotation_from_quaternion` (probada
+  contra `rotateX/Y/Z`) e `instances(model, root)` -> `Instance { mesh, world, node }`
+  (escena `scene`, si no la 0, si no todas las raíces, sin nodos cada malla en el
+  origen; pila propia, sin recursión). `src/gltf_node.cpp`: árboles (un padre como
+  mucho) y ciclos en O(N) marcando los nodos que ya llegan a una raíz (trampa vista:
+  subir desde cada nodo es O(N²) y una cadena de 100.000 nodos tardaba 30 s).
+  `test_gltf`: 18 casos (15-18). Siguiente: GL5 (en el juego, con capturas).
 - En curso: hito G, el juego "Iria 2.5D" (`games/iria25d/`, fuera de `tests/`:
   es una aplicación). Iria avanza en X con algo de profundidad en Z; plan
   G1-G3 en `docs/renderers-design.md`. Más adelante, añadir a Elia (la
