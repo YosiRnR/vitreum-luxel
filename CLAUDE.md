@@ -1126,6 +1126,24 @@ Este proyecto es para APRENDER, no para conseguir código rápido. Eres mi tutor
   briznas, no un suelo. Siguiente: M5 (OBJ por material: una malla por
   `usemtl` con su nombre; materiales de dos caras sin culling; árboles,
   arbustos y flores de Quaternius en el juego).
+  M5a hecho (`parse_obj_parts` la escribió el usuario; `read_obj`, la cabecera
+  y los tests, el asistente): `usemtl` ya no se ignora: el nombre es el resto
+  de la línea sin espacios a los lados (vacío = error); cada `ObjFace` lleva
+  `material` (número en `ObjData::materials`, que se apunta con la primera CARA
+  que lo usa: orden de primer uso, sin materiales vacíos; "" = antes del primer
+  `usemtl`). Pública en `obj.h`: `ObjPart { material, mesh }` y
+  `parse_obj_parts(texto)`: una malla independiente por material (vértices,
+  índices desde 0 y normales solo de sus caras). `build_obj_mesh(obj, caras)`
+  recibe un `span` de caras SIN valor por defecto (si un `span` vacío
+  significara "todas", una parte vacía saldría como el modelo entero);
+  `parse_obj_parts` ordena las caras por material con `stable_sort` y pasa
+  cada tramo. Con varios errores puede no salir el primero del fichero
+  (anotado en `obj.h`). Trampa vista: definida dentro de `luxel::detail`
+  compila (es OTRA función) y falla al enlazar. `test_renderer3d` 20-22
+  (materiales y errores de `usemtl`; pliegue suelo/pared en el que cada parte
+  tiene sus normales; MapleTree_1, Bush_Flowers, Rock_1 y Grass_Large de
+  Quaternius con `LUXEL_TEST_ASSETS_DIR`, que se salta si faltan). Siguiente:
+  M5b (materiales de dos caras).
   Visto: Visual Studio dejó `.vs/CMakeWorkspaceSettings.json` con
   `"enableCMake": false` (sin configuraciones ni objetivos); se arregla con VS
   cerrado borrando `.vs` (es solo estado del IDE) o poniéndolo a `true`.

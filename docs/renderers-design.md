@@ -169,7 +169,8 @@ Decidido con el usuario:
 - **Formato**: `v`, `vt`, `vn` y `f`. Índices desde 1; negativos = desde lo
   definido hasta esa línea (`-1` = el último). Esquinas `a`, `a/b`, `a//c`,
   `a/b/c`. Caras de más de 3 lados en abanico (0-1-2, 0-2-3...). Se ignoran
-  comentarios, `o`, `g`, `s`, `usemtl`, `mtllib`, `l`, `p` y `vp`; cualquier
+  comentarios, `o`, `g`, `s`, `mtllib`, `l`, `p` y `vp` (`usemtl`, desde M5a,
+  reparte las caras en partes: ver abajo); cualquier
   otra palabra clave es un error (mejor enterarse que dibujar algo raro).
 - **Convenciones**: OBJ ya es +Y arriba y antihorario visto desde fuera, como
   luxel; solo la V cambia (`v' = 1 - v`: en luxel la (0,0) es la esquina de
@@ -191,6 +192,17 @@ Decidido con el usuario:
      que la toca (su longitud es el doble de su área: pondera por área) y se
      normaliza al final; los vértices con `vn` no se tocan ni suman. Una suma
      nula (triángulo degenerado) da (0, 1, 0).
+- **Partes por material (M5a)**: `read_obj` guarda en cada `ObjFace` el
+  número de su material (`ObjData::materials`, numerados en orden de primer
+  uso; `""` = caras antes del primer `usemtl`; un `usemtl` sin caras no se
+  apunta). `build_obj_mesh(obj, caras)` recibe las caras a procesar como
+  `span` (sin valor por defecto: `parse_obj` pasa `obj.faces`): cada cara es
+  independiente (sus contadores apuntan a los arrays completos), así que no se
+  copian posiciones ni esquinas. `parse_obj_parts` ordena las caras por
+  material con `stable_sort` (como los números siguen el primer uso, ese orden
+  ES el prometido; estable = orden del fichero dentro de cada parte) y llama a
+  `build_obj_mesh` con cada tramo. Con varios errores puede no salir el
+  primero del fichero (las partes se procesan por material).
 
 ## Lo que le falta hoy al RHI
 
@@ -354,6 +366,17 @@ Decidido con el usuario:
   - Con esto el hito M queda completo. Fuera, para más adelante: `.mtl`,
     varios objetos por fichero como mallas separadas, elegir el fichero
     desde `test_1`.
+  - M5 (en curso): OBJ por material, para la vegetación de Quaternius
+    (corteza opaca, hojas recortadas por alfa y vistas por las dos caras).
+    - M5a (hecho; `parse_obj_parts` escrita por el usuario): `usemtl` reparte
+      las caras; `parse_obj_parts(texto)` -> `vector<ObjPart>` {material,
+      malla}, una parte por material en orden de primer uso, sin partes
+      vacías, cada una con sus vértices, índices desde 0 y normales solo de
+      sus caras. Casos 20-22 de `test_renderer3d` (el 22, con los OBJ de
+      Quaternius).
+    - M5b: materiales de dos caras (sin culling, normal volteada en el PS con
+      `SV_IsFrontFace`).
+    - M5c: árboles, arbustos y flores de Quaternius en el juego.
 - **G. Juego "Iria 2.5D"** (`games/iria25d/`). Un juego pequeño sobre el
   motor para que sea él quien diga qué falta (y qué necesita la R6), en vez de
   inventarlo. Iria (sprite 2D) avanza en X por un mundo 3D con algo de
