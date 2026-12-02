@@ -54,6 +54,8 @@ namespace
 		if (!window.create({ "Iria 2.5D - A/D o flechas: correr, W/S: fondo, espacio: saltar", { 1280, 720 } })) {
 			throw std::runtime_error("No se pudo crear la ventana");
 		}
+		window.enable_utf8_console(); // Para que los std::cout de Game puedan imprimir emojis y tildes en Windows
+
 		auto swapchain = device->create_swapchain({
 			.window = to_luxel(window.native_handle()),
 			.size   = { static_cast<uint32_t>(window.width()), static_cast<uint32_t>(window.height()) },

@@ -184,6 +184,10 @@ namespace vitreum
         m_pimpl->should_close = close;
     }
 
+	void Window::enable_utf8_console() {
+		SetConsoleOutputCP(CP_UTF8);
+	}
+
     bool Window::is_minimized() const {
         return m_pimpl->is_minimized;
     }
