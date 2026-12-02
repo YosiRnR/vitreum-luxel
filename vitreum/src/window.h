@@ -88,7 +88,6 @@ namespace vitreum
 		// Se puede llamar en cada frame: si no cambia, no hace nada.
 		void set_cursor_shape(CursorShape shape);
 		void cancel_close(bool close);
-		void enable_utf8_console();
 
 		// Getters
 		NativeWindowHandle native_handle() const;

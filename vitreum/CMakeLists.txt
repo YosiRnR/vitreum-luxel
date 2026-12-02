@@ -4,6 +4,7 @@ project(vitreum LANGUAGES CXX)
 
 add_library(vitreum STATIC
     src/win32/window_win32.cpp
+    src/win32/console_win32.cpp
     "include/vitreum/vitreum.h"
 )
 

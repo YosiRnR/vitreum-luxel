@@ -45,7 +45,11 @@ namespace
 
 	void run()
 	{
-		auto device = luxel::create_device({ .backend = luxel::Backend::Vulkan, .debug = true });
+		// Lo primero, antes de que nadie escriba en la consola (el device ya
+		// escribe el nombre de la GPU): tildes y emojis bien en Windows.
+		vitreum::enable_utf8_console();
+
+		auto device =luxel::create_device({ .backend = luxel::Backend::Vulkan, .debug = true });
 
 		// El orden de las variables importa: se destruyen al revés. El juego
 		// (que usa la swapchain en render) muere antes que ella, y ella antes
@@ -54,7 +58,6 @@ namespace
 		if (!window.create({ "Iria 2.5D - A/D o flechas: correr, W/S: fondo, espacio: saltar", { 1280, 720 } })) {
 			throw std::runtime_error("No se pudo crear la ventana");
 		}
-		window.enable_utf8_console(); // Para que los std::cout de Game puedan imprimir emojis y tildes en Windows
 
 		auto swapchain = device->create_swapchain({
 			.window = to_luxel(window.native_handle()),
