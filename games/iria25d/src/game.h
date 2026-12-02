@@ -7,6 +7,7 @@
 #include <luxel/renderer3d.h>
 #include "iria_controller.h"
 #include "keyboard_state.h"
+#include "nature.h"
 #include "obj_model.h"
 #include <memory>
 #include <vector>
@@ -59,6 +60,20 @@ private:
 	luxel::Ref<luxel::Texture> m_rock_texture;   // Rocks.png de Quaternius (vacío si falta: rocas grises)
 	std::vector<ObjModel> m_rocks;               // Rock_1..3 de Quaternius (CC0)
 	luxel::MaterialHandle m_prop_material;
+
+	// Vegetación de Quaternius (M5c): modelos de varias partes (corteza + hojas...)
+	// y dónde va cada planta (colocadas una vez en el constructor; ver
+	// scatter_vegetation). Si no hay ningún árbol (faltan los recursos), vuelven
+	// los árboles de cubo + esfera.
+	std::unique_ptr<NatureLibrary> m_nature;
+	struct Plant
+	{
+		const PartedModel* model;
+		luxel::math::Matrix4x4 transform;
+	};
+	std::vector<Plant> m_vegetation;
+	bool m_has_trees{ false };
+	void scatter_vegetation();
 	luxel::Mesh m_quad;                          // el sprite de Iria
 	luxel::Ref<luxel::Texture> m_iria_sheet;     // vacío si falta el PNG (sale un quad blanco)
 	luxel::Ref<luxel::Sampler> m_sprite_sampler;

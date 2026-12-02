@@ -3,10 +3,12 @@
 #include "parallax.h"
 #include "ttf_font.h"
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <format>
 #include <iostream>
+#include <span>
 #include <string>
 
 namespace
@@ -80,6 +82,53 @@ namespace
 	constexpr float k_camera_distance = 10.0f;   // en +Z, hacia el jugador
 	constexpr float k_camera_pitch    = -0.22f;  // radianes (negativo = mira abajo)
 	constexpr float k_camera_follow   = 4.0f;    // cuanto mayor, más pegada
+
+	// Números "al azar" para colocar la vegetación, siempre los mismos (semilla
+	// fija): el bosque sale igual en cada ejecución y en cualquier compilador
+	// (las distribuciones de <random> no dan los mismos números en MSVC y en
+	// clang). Es un LCG de 64 bits (las constantes de Knuth/MMIX) del que se
+	// usan los 24 bits altos, los de mejor calidad.
+	class Scatter
+	{
+	public:
+		explicit Scatter(uint64_t seed) : m_state(seed) {}
+
+		// Uniforme en [min, max).
+		float range(float min, float max)
+		{
+			m_state = m_state * 6364136223846793005ull + 1442695040888963407ull;
+			const float unit = static_cast<float>(m_state >> 40) / 16777216.0f;   // [0, 1)
+			return min + (max - min) * unit;
+		}
+		// Un índice en [0, count).
+		size_t pick(size_t count) { return std::min(static_cast<size_t>(range(0.0f, static_cast<float>(count))), count - 1); }
+		bool chance(float probability) { return range(0.0f, 1.0f) < probability; }
+
+	private:
+		uint64_t m_state;
+	};
+
+	// Vegetación (M5c). Árboles en tres filas al fondo (la última dentro de la
+	// niebla), arbustos a los lados del camino y flores y hierba sueltas. El
+	// camino de Iria (|z| < k_walk_z) se deja libre de lo que la taparía.
+	constexpr const char* k_tree_models[] = {
+		"MapleTree_1", "MapleTree_2", "MapleTree_3",
+		"NormalTree_1", "NormalTree_2", "NormalTree_3",
+		"BirchTree_1", "BirchTree_2", "BirchTree_3",
+		"PineTree_1", "PineTree_2", "PineTree_3",
+	};
+	constexpr const char* k_bush_models[] = {
+		"Bush", "Bush_Flowers", "Bush_Large", "Bush_Large_Flowers", "Bush_Small_Flowers", "Plant_1", "Plant_2",
+	};
+	constexpr const char* k_flower_models[] = {
+		"Flower_1_Clump", "Flower_2_Clump", "Flower_3_Clump", "Flower_4_Clump", "Flower_5_Clump", "Plant_Flowers",
+	};
+	constexpr const char* k_grass_models[] = { "Grass_Large", "Grass_Small" };
+	// El pack está en metros pensado para un personaje de ~1,8; Iria mide
+	// ~2,3 en el mundo: lo pequeño se agranda un poco para que se vea.
+	constexpr float k_tree_scale  = 1.0f;
+	constexpr float k_bush_scale  = 1.5f;
+	constexpr float k_small_scale = 1.6f;   // flores y hierba
 
 	std::u8string to_u8(const std::string& s)
 	{
@@ -178,6 +227,9 @@ Game::Game(luxel::Device& device, luxel::Format color_format)
 		m_rocks.push_back(load_obj_model(device, k_quaternius_dir + "OBJ/" + rock, k_rock_size));
 	}
 	m_prop_material   = m_r3d.create_material({ .base_color = { 0.85f, 0.55f, 0.40f, 1.0f } });
+
+	// Vegetación de Quaternius (M5c): árboles, arbustos, flores y hierba.
+	m_nature = std::make_unique<NatureLibrary>(device, m_r3d, k_quaternius_dir);
 	// La sombra de Iria: una mancha oscura y aplastada en el suelo. En 2.5D es
 	// lo que dice a qué profundidad está (y a qué altura, al saltar: se encoge).
 	m_shadow_material = m_r3d.create_material({ .type = luxel::MaterialType::Unlit, .base_color = { 0.20f, 0.30f, 0.15f, 1.0f } });
@@ -206,11 +258,106 @@ Game::Game(luxel::Device& device, luxel::Format color_format)
 	m_props.push_back({ load_obj_model(device, "teapot.obj",  1.8f), {  5.0f, 0.0f, -2.6f }, 2.2f });
 	m_props.push_back({ load_obj_model(device, "cow.obj",     2.2f), { 14.0f, 0.0f,  2.6f }, -0.6f });
 
+	// Después de los props y de saber dónde van las rocas: la vegetación los esquiva.
+	scatter_vegetation();
+
 	m_camera.set_rotation({ k_camera_pitch, 0.0f, 0.0f });
 	m_camera.set_position({ m_iria.x() * k_iria_scale, k_camera_height, k_camera_distance });
 }
 
 Game::~Game() = default;
+
+// Dónde va cada roca (la misma cuenta que en render).
+static Vector3f rock_position(int index)
+{
+	return { -24.0f + 9.0f * static_cast<float>(index), 0.0f, 3.2f };
+}
+static constexpr int k_rock_count = 6;   // x de -24 a 21, cada 9
+
+void Game::scatter_vegetation()
+{
+	const auto start = std::chrono::steady_clock::now();
+	Scatter rng(20261202);
+
+	// Lo que ya ocupa sitio en el suelo (x, z, radio): props y rocas. Las
+	// plantas que caerían encima se saltan.
+	struct Spot { float x, z, radius; };
+	std::vector<Spot> taken;
+	for (const Prop& prop : m_props) {
+		taken.push_back({ prop.position.x, prop.position.z, 1.6f });
+	}
+	for (int i = 0; i < k_rock_count; ++i) {
+		taken.push_back({ rock_position(i).x, rock_position(i).z, 1.0f });
+	}
+	auto is_free = [&](float x, float z, float radius) {
+		for (const Spot& s : taken) {
+			const float dx = x - s.x;
+			const float dz = z - s.z;
+			if (dx * dx + dz * dz < (radius + s.radius) * (radius + s.radius)) { return false; }
+		}
+		return true;
+	};
+
+	// Coloca una planta al azar de la lista en (x, z) si hay sitio: giro y
+	// tamaño variados para que dos iguales no se vean idénticas.
+	auto place = [&](std::span<const char* const> names, float x, float z, float scale, float radius) {
+		if (!is_free(x, z, radius)) { return false; }
+		const PartedModel* model = m_nature->load(names[rng.pick(names.size())]);
+		const float yaw = rng.range(0.0f, 6.2831853f);
+		const float s = scale * rng.range(0.85f, 1.15f);
+		if (model == nullptr) { return false; }
+		m_vegetation.push_back({ model, Matrix4x4::translate({ x, 0.0f, z }) * Matrix4x4::rotateY(yaw) * Matrix4x4::scale({ s, s, s }) });
+		taken.push_back({ x, z, radius });
+		return true;
+	};
+
+	// Árboles: tres filas al fondo, cada una más lejos y algo más espaciada.
+	// Pasan un poco de los extremos del camino para que la cámara no vea el
+	// final del bosque.
+	size_t trees = 0;
+	for (const float row_z : { -5.5f, -9.5f, -14.0f })
+	{
+		const float step = row_z > -6.0f ? 4.5f : 3.8f;
+		for (float x = -k_walk_x - 6.0f; x <= k_walk_x + 6.0f; x += step) {
+			trees += place(k_tree_models, x + rng.range(-1.2f, 1.2f), row_z + rng.range(-1.0f, 1.0f), k_tree_scale, 1.2f) ? 1 : 0;
+		}
+	}
+	m_has_trees = trees > 0;
+
+	// Arbustos: una fila detrás del camino y unos pocos delante (tapan a Iria
+	// al pasar, como la vaca). Los de delante, pegados al camino y más
+	// pequeños: a z = 5 (a 5 de la cámara) uno solo tapaba media pantalla.
+	// Tampoco en la salida de Iria (|x| < 4): que se la vea al empezar.
+	for (float x = -k_walk_x - 4.0f; x <= k_walk_x + 4.0f; x += 2.6f) {
+		if (rng.chance(0.7f)) {
+			place(k_bush_models, x + rng.range(-0.8f, 0.8f), rng.range(-3.4f, -2.5f), k_bush_scale, 0.8f);
+		}
+	}
+	for (float x = -k_walk_x; x <= k_walk_x; x += 8.0f) {
+		const float bush_x = x + rng.range(-2.0f, 2.0f);
+		if (std::abs(bush_x) > 4.0f) {
+			place(k_bush_models, bush_x, rng.range(2.6f, 3.4f), k_bush_scale * 0.8f, 0.9f);
+		}
+	}
+
+	// Flores y hierba sueltas a los dos lados del camino (nunca encima: Iria
+	// las pisaría y la taparían de cintura para abajo).
+	for (int i = 0; i < 90; ++i)
+	{
+		const float x = rng.range(-k_walk_x - 4.0f, k_walk_x + 4.0f);
+		const float z = rng.chance(0.5f) ? rng.range(-2.4f, -k_walk_z - 0.4f) : rng.range(k_walk_z + 0.6f, 4.5f);
+		if (rng.chance(0.35f)) {
+			place(k_flower_models, x, z, k_small_scale, 0.3f);
+		}
+		else {
+			place(k_grass_models, x, z, k_small_scale, 0.25f);
+		}
+	}
+
+	const auto ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+	std::cout << std::format("Vegetación: {} plantas, {} modelos, {} materiales ({:.0f} ms)\n", m_vegetation.size(),
+	                         m_nature->model_count(), m_nature->material_count(), ms);
+}
 
 void Game::update(float dt, const KeyboardState& keys)
 {
@@ -306,25 +453,35 @@ void Game::render(luxel::Frame& frame, luxel::Size2D extent)
 	                         * Matrix4x4::scale({ k_ground_length, 0.2f, k_ground_depth }),
 	             m_ground_material);
 
-	// Árboles al fondo (tronco + copa) y rocas delante, cada pocos metros.
-	for (float x = -27.0f; x <= 27.0f; x += 6.0f)
-	{
-		const float z = -3.6f + 0.4f * std::sin(x);   // no todos en fila
-		m_r3d.submit(m_cube, Matrix4x4::translate({ x, 0.7f, z }) * Matrix4x4::scale({ 0.3f, 1.4f, 0.3f }), m_trunk_material);
-		m_r3d.submit(m_sphere, Matrix4x4::translate({ x, 1.9f, z }) * Matrix4x4::scale({ 1.6f, 1.4f, 1.6f }), m_leaves_material);
+	// Vegetación de Quaternius (M5c): cada planta, todas sus partes con la misma
+	// matriz. Renderer3D las ordena por pipeline y malla: las cortezas juntas
+	// (opacas, con culling) y las hojas juntas (dos caras, recorte por alfa).
+	for (const Plant& plant : m_vegetation) {
+		NatureLibrary::submit(m_r3d, *plant.model, plant.transform);
 	}
-	int rock_index = 0;
-	for (float x = -24.0f; x <= 24.0f; x += 9.0f, ++rock_index)
+	// Sin el pack: los árboles de antes (tronco + copa) al fondo.
+	if (!m_has_trees)
+	{
+		for (float x = -27.0f; x <= 27.0f; x += 6.0f)
+		{
+			const float z = -3.6f + 0.4f * std::sin(x);   // no todos en fila
+			m_r3d.submit(m_cube, Matrix4x4::translate({ x, 0.7f, z }) * Matrix4x4::scale({ 0.3f, 1.4f, 0.3f }), m_trunk_material);
+			m_r3d.submit(m_sphere, Matrix4x4::translate({ x, 1.9f, z }) * Matrix4x4::scale({ 1.6f, 1.4f, 1.6f }), m_leaves_material);
+		}
+	}
+	for (int rock_index = 0; rock_index < k_rock_count; ++rock_index)
 	{
 		// Las rocas de Quaternius, alternadas y cada una con su giro; si no
 		// cargaron, las esferas aplastadas de antes.
+		const Vector3f position = rock_position(rock_index);
 		const ObjModel* rock = m_rocks.empty() ? nullptr : &m_rocks[static_cast<size_t>(rock_index) % m_rocks.size()];
 		if (rock != nullptr && rock->mesh) {
-			m_r3d.submit(*rock->mesh, Matrix4x4::translate({ x, 0.0f, 3.2f }) * Matrix4x4::rotateY(1.7f * static_cast<float>(rock_index)) * rock->fit,
+			m_r3d.submit(*rock->mesh, Matrix4x4::translate(position) * Matrix4x4::rotateY(1.7f * static_cast<float>(rock_index)) * rock->fit,
 			             m_rock_material);
 		}
 		else {
-			m_r3d.submit(m_sphere, Matrix4x4::translate({ x, 0.15f, 3.2f }) * Matrix4x4::scale({ 0.9f, 0.5f, 0.7f }), m_rock_material);
+			m_r3d.submit(m_sphere, Matrix4x4::translate(position + Vector3f{ 0.0f, 0.15f, 0.0f }) * Matrix4x4::scale({ 0.9f, 0.5f, 0.7f }),
+			             m_rock_material);
 		}
 	}
 
@@ -370,10 +527,10 @@ void Game::render(luxel::Frame& frame, luxel::Size2D extent)
 	m_r2d.begin_ui(frame, width, height);
 
 	const std::string lines[] = {
-		"Iria 2.5D (G3)   A/D o flechas: correr   W/S: fondo / delante   espacio: saltar",
+		"Iria 2.5D (M5c)   A/D o flechas: correr   W/S: fondo / delante   espacio: saltar",
 		std::format("Iria: {}  x = {:.1f}  z = {:.1f}  mirando a la {}", to_string(m_iria.state_label()),
 		            m_iria.x() * k_iria_scale, m_iria_z, m_iria.facing_left() ? "izquierda" : "derecha"),
-		std::format("Renderer3D: {} objetos, {} draws", m_r3d.last_object_count(), m_r3d.last_draw_count()),
+		std::format("Renderer3D: {} objetos, {} draws, {} pipelines", m_r3d.last_object_count(), m_r3d.last_draw_count(), m_r3d.last_pipeline_bind_count()),
 	};
 	constexpr float k_size = 22.0f;
 	float y = 12.0f;
