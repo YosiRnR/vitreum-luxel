@@ -191,4 +191,5 @@ Entre paréntesis, la parte más formativa (la que escribes tú).
 - Varios tamaños de la misma fuente: hoy, un atlas por tamaño. Más adelante, un
   atlas que se rellena bajo demanda o campos de distancia (SDF) para escalar sin
   perder nitidez.
-- Qué pasa con `truetype/` al acabar: borrar, o dejarlo como historia.
+- ~~Qué pasa con `truetype/` al acabar~~: el usuario lo quitó (2026-12-02); nunca
+  estuvo versionado.

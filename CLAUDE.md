@@ -41,7 +41,7 @@ Este proyecto es para APRENDER, no para conseguir código rápido. Eres mi tutor
   en `docs/json-design.md`; lo usarán los niveles del juego (G4) y glTF.
 - Rasterizador de TrueType propio (`luxel_ttf`, solo std: bytes -> atlas) y sus
   hitos (T1-T6) en `docs/ttf-design.md`; parte del código antiguo del usuario en
-  `truetype/` (sin versionar, se queda como referencia).
+  `truetype/` (nunca versionado; el usuario lo quitó el 2026-12-02, tras T5).
 - Capas de luxel: API pública en `luxel/include/luxel/` (solo puede incluir
   otras cabeceras públicas o std; nunca Vulkan); privado en `luxel/src/`,
   con backends en `luxel/src/backends/<api>/`.
