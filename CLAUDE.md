@@ -1041,7 +1041,20 @@ Este proyecto es para APRENDER, no para conseguir código rápido. Eres mi tutor
   mano, base64/`data:`/`%XX`, `read_element`, documento en `.gltf` y `.glb`, 30
   errores, callback, y los 9 ficheros de Khronos contra los `min`/`max` de sus
   accessors). Trampa vista: un `string_view` de `split_glb` sobre un `.glb`
-  temporal queda colgando. Siguiente: GL2 (primitivas -> `MeshData`).
+  temporal queda colgando.
+  GL2 hecho (mallas; escrito por el asistente): pública en `luxel/gltf.h`:
+  `gltf::Primitive { MeshData mesh; optional<uint32_t> material }`, `gltf::Mesh
+  { name, primitives }`, `gltf::Model { meshes }` y `gltf::load_gltf(bytes, load)`.
+  `luxel_3d/src/gltf_mesh.cpp`: `read_meshes` (solo `mode` 4; `POSITION` VEC3 float
+  obligatorio, `NORMAL` VEC3 float, `TEXCOORD_0` VEC2 float o u8/u16 normalizados,
+  mismo `count`; índices múltiplo de 3 y en rango, o 0..n-1 sin ellos; `material`
+  validado contra el tamaño de `materials`) y `make_flat_shaded` (sin `NORMAL`, como
+  pide la especificación: 3 vértices propios por triángulo con la normal de su plano
+  en `double`; sin área, (0, 1, 0)). Los ayudantes de JSON pasaron a
+  `src/gltf_json.*` (lanzan si la clave está con otro tipo). `test_gltf`: 11 casos
+  (8-11: primitivas a mano, normales planas, 19 errores, y Box en sus 5 versiones con
+  volumen con signo 1, Duck, OrientationTest y AlphaBlendModeTest). Siguiente: GL3
+  (materiales, texturas, imágenes y samplers).
 - En curso: hito G, el juego "Iria 2.5D" (`games/iria25d/`, fuera de `tests/`:
   es una aplicación). Iria avanza en X con algo de profundidad en Z; plan
   G1-G3 en `docs/renderers-design.md`. Más adelante, añadir a Elia (la
