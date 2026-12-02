@@ -43,6 +43,29 @@ static const uint k_material_texture_index = 24;   // uint: hueco bindless
 static const uint k_material_sampler_index = 28;   // uint: hueco bindless
 static const uint k_material_alpha_cutoff  = 32;   // float: 0 = sin recorte (G2)
 
+// Recorte por alfa con mipmaps (M5d). Cada nivel de mip promedia 2x2 píxeles
+// del anterior, ALFA INCLUIDO: una hoja de 1 píxel opaco (1) rodeada de
+// transparente (0) se queda en 0,25 en el nivel 1, en 0,06 en el 2... Con el
+// umbral en 0,5 la hoja desaparece, y una copa vista de lejos (niveles altos)
+// pierde casi todas: el árbol "se queda calvo" con la distancia.
+// El arreglo: subir el alfa según el nivel que se lee, alfa *= 1 + nivel * k.
+// En el nivel 0 no cambia nada (se ve igual de cerca); cuanto más lejos, más
+// se compensa lo que el promedio ha "aguado". k = 0,25 es el valor del
+// artículo de Ben Golus ("Anti-aliased Alpha Test: The Esoteric Alpha To
+// Coverage"): elegido a ojo, compensa bien la pérdida en las texturas típicas
+// de follaje sin engordar demasiado las hojas.
+static const float k_mip_alpha_scale = 0.25;
+
+// El alfa para comparar con el umbral, ya compensado por el nivel de mip.
+// CalculateLevelOfDetail da el nivel que usaría Sample con esa UV (con sus
+// derivadas en el grupo de 2x2 píxeles), recortado a los niveles que existen:
+// en una textura sin mipmaps (el sprite de Iria) es 0 y no cambia nada.
+float alpha_for_cutoff(Texture2D<float4> tex, SamplerState smp, float2 uv, float alpha)
+{
+    const float lod = tex.CalculateLevelOfDetail(smp, uv);
+    return alpha * (1.0 + max(lod, 0.0) * k_mip_alpha_scale);
+}
+
 struct PSInput
 {
     float4 position  : SV_Position;
@@ -104,7 +127,10 @@ float4 ps_main(PSInput input, bool is_front : SV_IsFrontFace) : SV_Target
     // (textura * color): un base_color.a que baja hace desaparecer el objeto
     // aunque la textura sea opaca. Con 0 no descarta nunca. dxc lo traduce a
     // OpDemoteToHelperInvocation (feature shaderDemoteToHelperInvocation).
-    if (albedo.a < material_cutoff)
+    //
+    // El alfa que se compara está compensado por el nivel de mip (M5d, ver
+    // alpha_for_cutoff); el que se devuelve no hace falta (opaco, sin blending).
+    if (alpha_for_cutoff(tex, smp, input.uv, albedo.a) < material_cutoff)
         discard;
 
     // Niebla (G3b): d = distancia REAL del píxel a la cámara (calculada aquí

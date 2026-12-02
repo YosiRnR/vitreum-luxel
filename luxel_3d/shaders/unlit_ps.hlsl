@@ -42,6 +42,18 @@ static const uint k_material_texture_index = 24;
 static const uint k_material_sampler_index = 28;
 static const uint k_material_alpha_cutoff  = 32;   // float: 0 = sin recorte (G2)
 
+// Recorte por alfa con mipmaps (M5d): lo mismo que en lit_ps.hlsl (allí está
+// explicado). Copiado y no compartido con un #include porque
+// luxel_embed_shaders no sigue los #include de los .hlsl (no recompilaría al
+// cambiar el incluido).
+static const float k_mip_alpha_scale = 0.25;
+
+float alpha_for_cutoff(Texture2D<float4> tex, SamplerState smp, float2 uv, float alpha)
+{
+    const float lod = tex.CalculateLevelOfDetail(smp, uv);
+    return alpha * (1.0 + max(lod, 0.0) * k_mip_alpha_scale);
+}
+
 // La misma salida que mesh_vs.hlsl (aquí la normal no se usa).
 struct PSInput
 {
@@ -77,7 +89,7 @@ float4 ps_main(PSInput input) : SV_Target
 
     // El mismo recorte por alfa que en lit_ps.hlsl (G2; el sprite de Iria es
     // Unlit: el dibujo ya trae su luz y su sombra).
-    if (albedo.a < material_cutoff)
+    if (alpha_for_cutoff(tex, smp, input.uv, albedo.a) < material_cutoff)
         discard;
     
     // La misma niebla que en lit_ps.hlsl (G3b): el sprite de Iria también se
