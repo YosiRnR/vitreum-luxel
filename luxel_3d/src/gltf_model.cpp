@@ -15,6 +15,8 @@ namespace luxel::gltf
 		model.textures = detail::read_textures(doc, model.warnings);
 		model.images = detail::read_images(doc);
 		model.samplers = detail::read_samplers(doc);
+		model.nodes = detail::read_nodes(doc);                          // GL4
+		detail::read_scenes(doc, model);
 		return model;
 	}
 }

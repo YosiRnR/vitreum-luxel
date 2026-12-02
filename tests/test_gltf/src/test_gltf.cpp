@@ -11,6 +11,8 @@
 //   9 normales planas      10 errores de las mallas      11 mallas de Khronos
 // GL3 (materiales, texturas, imágenes y samplers):
 //   12 a mano (y los 6 minFilter)   13 errores   14 modelos de Khronos
+// GL4 (nodos y escenas):
+//   15 cuaterniones   16 nodos a mano e instances()   17 errores   18 Khronos
 
 #include "gltf_document.h"
 #include <luxel/json/json.h>
@@ -1073,6 +1075,199 @@ static void test_khronos_materials()
 	}
 }
 
+// ----------------------------------------------------------------------------
+// GL4: nodos y escenas
+// ----------------------------------------------------------------------------
+
+static bool near_point(const luxel::math::Vector3f& p, double x, double y, double z, double eps = 1e-5)
+{
+	return near(p.x, x, eps) && near(p.y, y, eps) && near(p.z, z, eps);
+}
+
+static bool near_matrix(const luxel::math::Matrix4x4& a, const luxel::math::Matrix4x4& b, double eps = 1e-5)
+{
+	for (size_t i = 0; i < 16; ++i) { if (!near(a.m[i], b.m[i], eps)) { return false; } }
+	return true;
+}
+
+// Determinante de la parte 3x3 (giro + escala): negativo = espejo.
+static double determinant3(const luxel::math::Matrix4x4& a)
+{
+	const auto e = [&](int row, int col) { return double(a.m[col * 4 + row]); };
+	return e(0, 0) * (e(1, 1) * e(2, 2) - e(1, 2) * e(2, 1))
+		- e(0, 1) * (e(1, 0) * e(2, 2) - e(1, 2) * e(2, 0))
+		+ e(0, 2) * (e(1, 0) * e(2, 1) - e(1, 1) * e(2, 0));
+}
+
+// 15) rotation_from_quaternion: un giro de "angle" alrededor de un eje es
+//     q = (eje * sin(angle / 2), cos(angle / 2)), y tiene que dar lo mismo
+//     que rotateX/Y/Z (mano derecha, positivo = antihorario mirando desde el
+//     lado positivo del eje).
+static void test_quaternions()
+{
+	using luxel::math::Matrix4x4;
+	using luxel::gltf::rotation_from_quaternion;
+	CHECK(near_matrix(rotation_from_quaternion(0, 0, 0, 1), Matrix4x4::Identity()));
+	for (const float angle : { 0.3f, 1.5707963f, -2.0f, 3.1415926f })
+	{
+		const float s = std::sin(angle / 2), c = std::cos(angle / 2);
+		CHECK(near_matrix(rotation_from_quaternion(s, 0, 0, c), Matrix4x4::rotateX(angle)));
+		CHECK(near_matrix(rotation_from_quaternion(0, s, 0, c), Matrix4x4::rotateY(angle)));
+		CHECK(near_matrix(rotation_from_quaternion(0, 0, s, c), Matrix4x4::rotateZ(angle)));
+	}
+	// 90° en Y: +X va a -Z.
+	const float h = std::sqrt(0.5f);
+	CHECK(near_point(rotation_from_quaternion(0, h, 0, h) * luxel::math::Vector3f(1, 0, 0), 0, 0, -1));
+	// 120° alrededor de (1,1,1): los ejes rotan X -> Y -> Z -> X.
+	const float k = std::sin(1.0471976f) / std::sqrt(3.0f);
+	const Matrix4x4 r = rotation_from_quaternion(k, k, k, 0.5f);
+	CHECK(near_point(r * luxel::math::Vector3f(1, 0, 0), 0, 1, 0));
+	CHECK(near_point(r * luxel::math::Vector3f(0, 1, 0), 0, 0, 1));
+}
+
+// 16) Nodos hechos a mano: TRS, matrix, jerarquía, escenas e instances().
+static void test_nodes()
+{
+	using namespace luxel::gltf;
+	using luxel::math::Vector3f;
+	DocBuilder b;
+	const uint32_t pos = b.add(k_triangle, 5126, "VEC3", 3);
+	const std::string mesh = R"({"primitives":[{"attributes":{"POSITION":)" + num(pos) + "}}]}";
+	const std::string meshes = "[" + mesh + "," + mesh + "]";
+	const float h = std::sqrt(0.5f);
+	const std::string q90y = "[0," + std::to_string(h) + ",0," + std::to_string(h) + "]";
+
+	// 0: TRS (traslación, 90° en Y, escala 2 en X)    1: matrix (traslación 4, 5, 6)
+	// 2: padre en (10,0,0) con hijos 3 (en (0,5,0), malla 1) y 4 (sin malla, hijo 5)
+	// 5: malla 0 en (0,0,1) -> mundo (10,0,1)         6: suelto
+	const std::string nodes = R"("nodes":[)"
+		R"({"name":"trs","mesh":0,"translation":[1,2,3],"rotation":)" + q90y + R"(,"scale":[2,1,1]},)"
+		R"({"mesh":1,"matrix":[1,0,0,0, 0,1,0,0, 0,0,1,0, 4,5,6,1]},)"
+		R"({"translation":[10,0,0],"children":[3,4]},)"
+		R"({"translation":[0,5,0],"mesh":1},)"
+		R"({"children":[5]},)"
+		R"({"translation":[0,0,1],"mesh":0},)"
+		R"({"mesh":0}])";
+
+	const Model model = b.load(meshes, nodes + R"(,"scenes":[{"nodes":[0,1]},{"name":"padres","nodes":[2]}],"scene":1)");
+	CHECK(model.nodes.size() == 7 && model.scenes.size() == 2 && model.scene == 1u);
+	if (model.nodes.size() != 7 || model.scenes.size() != 2) { return; }
+	CHECK(model.nodes[0].name == "trs" && model.nodes[0].mesh == 0u && !model.nodes[2].mesh);
+	CHECK((model.nodes[2].children == std::vector<uint32_t>{ 3, 4 }));
+	CHECK(model.scenes[1].name == "padres");
+
+	// T * R * S: (1,0,0) -> escala (2,0,0) -> gira a (0,0,-2) -> mueve a (1,2,1).
+	CHECK(near_point(model.nodes[0].local * Vector3f(1, 0, 0), 1, 2, 1));
+	CHECK(near_point(model.nodes[0].local * Vector3f(0, 1, 0), 1, 3, 3));
+	CHECK(near_point(model.nodes[1].local * Vector3f(0, 0, 0), 4, 5, 6));
+
+	// Escena 1 (la del fichero): el padre no tiene malla; salen 3 y 5.
+	const std::vector<Instance> scene1 = instances(model);
+	CHECK(scene1.size() == 2);
+	if (scene1.size() == 2) {
+		CHECK(scene1[0].node == 3 && scene1[0].mesh == 1 && near_point(scene1[0].world * Vector3f(0, 0, 0), 10, 5, 0));
+		CHECK(scene1[1].node == 5 && scene1[1].mesh == 0 && near_point(scene1[1].world * Vector3f(0, 0, 0), 10, 0, 1));
+	}
+	// Con una matriz raíz por delante (la colocación en el nivel).
+	const std::vector<Instance> moved = instances(model, luxel::math::Matrix4x4::translate({ 0, 0, -100 }));
+	CHECK(moved.size() == 2 && near_point(moved[1].world * Vector3f(0, 0, 0), 10, 0, -99));
+
+	// Sin "scene": la 0.
+	Model first = model;
+	first.scene.reset();
+	const std::vector<Instance> scene0 = instances(first);
+	CHECK(scene0.size() == 2 && scene0[0].node == 0 && scene0[1].node == 1);
+
+	// Sin escenas: todas las raíces en orden (0, 1, 2 -> 3, 5; 6).
+	const Model no_scenes = b.load(meshes, nodes);
+	const std::vector<Instance> roots = instances(no_scenes);
+	std::vector<uint32_t> order;
+	for (const Instance& i : roots) { order.push_back(i.node); }
+	CHECK((order == std::vector<uint32_t>{ 0, 1, 3, 5, 6 }));
+	CHECK(!no_scenes.scene.has_value());
+
+	// Sin nodos: cada malla en el origen.
+	const std::vector<Instance> bare = instances(b.load(meshes));
+	CHECK(bare.size() == 2 && bare[1].mesh == 1 && near_matrix(bare[1].world, luxel::math::Matrix4x4::Identity()));
+
+	// El cuaternión casi unitario se normaliza (escala 1 de verdad).
+	const Model rough = b.load(meshes, R"("nodes":[{"mesh":0,"rotation":[0,0,0,1.001]}])");
+	CHECK(near_matrix(rough.nodes.at(0).local, luxel::math::Matrix4x4::Identity()));
+
+	// Una cadena de 100.000 nodos: sin recursión, no desborda la pila (y la
+	// comprobación de ciclos es lineal). Traslaciones enteras: la suma es exacta.
+	std::string chain = R"("nodes":[)";
+	for (int i = 0; i < 100000; ++i) {
+		chain += i + 1 < 100000 ? R"({"translation":[0,1,0],"children":[)" + std::to_string(i + 1) + "]},"
+			: R"({"mesh":0}])";
+	}
+	const std::vector<Instance> deep = instances(b.load(meshes, chain));
+	CHECK(deep.size() == 1 && near_point(deep[0].world * Vector3f(0, 0, 0), 0, 99999, 0));
+}
+
+// 17) Errores de los nodos y las escenas.
+static void test_node_errors()
+{
+	DocBuilder b;
+	const uint32_t pos = b.add(k_triangle, 5126, "VEC3", 3);
+	const std::string meshes = R"([{"primitives":[{"attributes":{"POSITION":)" + num(pos) + "}}]}]";
+	auto fails = [&](const std::string& extra, std::string_view where, std::string_view fragment, int line) {
+		b.fails(meshes, where, fragment, line, extra);
+	};
+	fails(R"("nodes":[{"matrix":[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1],"translation":[0,0,0]}])", "nodes[0]", "matrix", __LINE__);
+	fails(R"("nodes":[{"matrix":[1,0,0]}])", "nodes[0]", "16", __LINE__);
+	fails(R"("nodes":[{"translation":[0,"a",0]}])", "nodes[0]", "translation", __LINE__);
+	fails(R"("nodes":[{"rotation":[0,0,0,0]}])", "nodes[0]", "rotation", __LINE__);
+	fails(R"("nodes":[{"scale":[1,1]}])", "nodes[0]", "scale", __LINE__);
+	fails(R"("nodes":[{"mesh":1}])", "nodes[0]", "mesh", __LINE__);
+	fails(R"("nodes":[{"children":[1]}])", "nodes[0]", "children[0]", __LINE__);
+	fails(R"("nodes":[{"children":[-1]}])", "nodes[0]", "children[0]", __LINE__);
+	fails(R"("nodes":[{"children":[2]},{"children":[2]},{}])", "nodes[2]", "dos nodos", __LINE__);
+	fails(R"("nodes":[{"children":[1,1]},{}])", "nodes[1]", "repetido", __LINE__);
+	fails(R"("nodes":[{"children":[0]}])", "nodes[0]", "ciclo", __LINE__);
+	fails(R"("nodes":[{"children":[1]},{"children":[2]},{"children":[0]}])", "nodes[0]", "ciclo", __LINE__);
+	fails(R"("nodes":[{"children":[1]},{}],"scenes":[{"nodes":[1]}])", "scenes[0].nodes[0]", "ra\xC3\xADz", __LINE__);
+	fails(R"("nodes":[{}],"scenes":[{"nodes":[3]}])", "scenes[0].nodes[0]", "no es un nodo", __LINE__);
+	fails(R"("nodes":[{}],"scenes":[{"nodes":[0]}],"scene":1)", "scene", "no existe", __LINE__);
+	fails(R"("scene":0)", "scene", "no existe", __LINE__);
+}
+
+// 18) Nodos de los modelos de Khronos.
+static void test_khronos_nodes()
+{
+	using namespace luxel::gltf;
+	// Box: un nodo raíz con una matriz que gira -90° en X (pasa de Z arriba,
+	// COLLADA, a Y arriba) y su hijo con la malla.
+	for (const char* box : { "Box/Box.gltf", "Box/Box.glb" })
+	{
+		const std::optional<Model> model = load_asset_model(box);
+		if (!model) { continue; }
+		const std::vector<Instance> list = instances(*model);
+		CHECK(list.size() == 1);
+		if (list.empty()) { continue; }
+		CHECK(near_matrix(list[0].world, luxel::math::Matrix4x4::rotateX(-1.5707963f)));
+		// El cubo colocado sigue siendo de volumen 1 y mirando hacia fuera.
+		luxel::MeshData placed = model->meshes[list[0].mesh].primitives.at(0).mesh;
+		for (luxel::Vertex3D& v : placed.vertices) {
+			const luxel::math::Vector3f p = list[0].world * luxel::math::Vector3f(v.position[0], v.position[1], v.position[2]);
+			v.position[0] = p.x; v.position[1] = p.y; v.position[2] = p.z;
+		}
+		CHECK(near(signed_volume(placed), 1.0, 1e-5));
+	}
+
+	for (const char* file : { "Duck/Duck.glb", "OrientationTest/OrientationTest.glb", "AlphaBlendModeTest/AlphaBlendModeTest.glb", "BoxTextured/BoxTextured.glb" })
+	{
+		const std::optional<Model> model = load_asset_model(file);
+		if (!model) { continue; }
+		const std::vector<Instance> list = instances(*model);
+		bool no_mirror = true;
+		for (const Instance& i : list) { if (!(determinant3(i.world) > 0)) { no_mirror = false; } }
+		std::cout << "  " << file << ": " << model->nodes.size() << " nodos, " << list.size() << " instancias\n";
+		CHECK(!list.empty());
+		CHECK(no_mirror);
+	}
+}
+
 int main()
 {
 	std::cout << std::unitbuf;
@@ -1091,6 +1286,10 @@ int main()
 	run("[12b] minFilter", test_min_filters);
 	run("[13] errores de los materiales", test_material_errors);
 	run("[14] materiales de Khronos", test_khronos_materials);
+	run("[15] cuaterniones", test_quaternions);
+	run("[16] nodos", test_nodes);
+	run("[17] errores de los nodos", test_node_errors);
+	run("[18] nodos de Khronos", test_khronos_nodes);
 
 	if (g_failures == 0) {
 		std::cout << "TODO OK\n";

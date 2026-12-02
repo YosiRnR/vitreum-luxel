@@ -1,6 +1,7 @@
 #pragma once
 
 #include <luxel/mesh.h>
+#include <luxel/math/matrix4.h>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -126,8 +127,33 @@ namespace luxel::gltf
 		Wrap wrap_t{ Wrap::Repeat };            // V
 	};
 
-	// Lo que se ha leído del fichero. Crecerá con los sub-hitos (GL4: nodos
-	// y escena).
+	// ------------------------------------------------------------------
+	// Nodos y escenas (GL4)
+	// ------------------------------------------------------------------
+
+	// Un nodo de la jerarquía: dónde está respecto a su padre y, si tiene, la
+	// malla que se dibuja ahí. Los nodos forman árboles (cada nodo tiene como
+	// mucho un padre y no hay ciclos; el lector lo comprueba).
+	struct Node
+	{
+		std::string name;
+		// Matriz local (respecto al padre): la "matrix" del fichero tal cual
+		// (glTF también la guarda por columnas, como luxel) o, si no viene,
+		// T * R * S con "translation", "rotation" (un cuaternión x, y, z, w) y
+		// "scale". Sin nada, la identidad.
+		math::Matrix4x4 local;
+		std::optional<uint32_t> mesh;        // número en Model::meshes
+		std::vector<uint32_t> children;      // números en Model::nodes
+	};
+
+	// Una escena: sus nodos raíz (nodos sin padre).
+	struct Scene
+	{
+		std::string name;
+		std::vector<uint32_t> nodes;
+	};
+
+	// Lo que se ha leído del fichero.
 	struct Model
 	{
 		std::vector<Mesh> meshes;
@@ -135,6 +161,9 @@ namespace luxel::gltf
 		std::vector<Texture> textures;
 		std::vector<Image> images;
 		std::vector<Sampler> samplers;
+		std::vector<Node> nodes;
+		std::vector<Scene> scenes;
+		std::optional<uint32_t> scene;   // la escena por defecto ("scene" del fichero), si la dice
 		// Lo que se ha leído pero no se dibujará como dice el fichero
 		// ("materials[1]: alphaMode BLEND se dibuja opaco"...). Para la
 		// consola de la aplicación; nunca impide cargar.
@@ -151,4 +180,26 @@ namespace luxel::gltf
 	// son triángulos) también lanza; lo opcional que no se usa (COLOR_0,
 	// TEXCOORD_1, TANGENT, animaciones...) se ignora.
 	[[nodiscard]] Model load_gltf(std::span<const std::byte> file, const LoadExternal& load);
+
+	// Una malla colocada en el mundo: lo que hay que dibujar.
+	struct Instance
+	{
+		uint32_t mesh;               // número en Model::meshes
+		math::Matrix4x4 world;       // padre * ... * local: la "model" de Renderer3D::submit
+		uint32_t node;               // el nodo que la puso ahí
+	};
+
+	// La escena aplanada: cada nodo con malla de la escena, con su matriz del
+	// mundo (la de su padre por la suya), en el orden del árbol (padre antes
+	// que hijos, hermanos en el orden del fichero). Qué escena:
+	//   - Model::scene si el fichero la dice; si no, la 0 si hay escenas;
+	//   - sin escenas, todos los nodos raíz (los que no son hijo de nadie);
+	//   - sin nodos, cada malla una vez en el origen (matriz identidad).
+	// "root" se multiplica por delante de todo (la colocación del modelo en el
+	// nivel, por ejemplo).
+	[[nodiscard]] std::vector<Instance> instances(const Model& model, const math::Matrix4x4& root = math::Matrix4x4::Identity());
+
+	// La matriz de giro de un cuaternión unitario (x, y, z, w), como la usa
+	// glTF en "rotation". Pública porque sirve también fuera del lector.
+	[[nodiscard]] math::Matrix4x4 rotation_from_quaternion(float x, float y, float z, float w);
 }

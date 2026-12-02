@@ -197,3 +197,39 @@ en `.glb` con firma PNG; los cortes de AlphaBlendModeTest, su aviso de `BLEND` y
 Trampa vista: en `"vac\xC3\xADa"` la `a` es una cifra hexadecimal más y el escape se
 come los dos caracteres (`\xADa`, "fuera de rango"): hay que partir el literal
 (`"vac\xC3\xAD" "a"`).
+
+## GL4 en detalle
+
+API pública en `luxel/gltf.h` (escrito por el asistente): `gltf::Node` (`name`,
+`local` = `math::Matrix4x4` respecto al padre, `mesh` opcional, `children`),
+`gltf::Scene` (`name`, nodos raíz), `Model::nodes`, `Model::scenes`, `Model::scene`
+(la escena por defecto, si el fichero la dice), `gltf::Instance { mesh, world, node }`,
+`gltf::instances(model, root = identidad)` y `gltf::rotation_from_quaternion(x, y, z, w)`.
+Por dentro, `src/gltf_node.cpp` (`detail::read_nodes`, `detail::read_scenes`).
+
+- **Matriz local**: `matrix` (16 números, por columnas como luxel: se copia tal cual)
+  o `T * R * S` con `translation`, `rotation` (cuaternión x, y, z, w; se normaliza
+  porque los exportadores lo dejan casi unitario; longitud 0 = error) y `scale`.
+  Mezclar `matrix` con TRS = error. Sin nada, identidad.
+- **Cuaternión -> matriz**: la fórmula de siempre, escrita por columnas. Comprobado
+  contra `rotateX/Y/Z` (mano derecha, positivo = antihorario mirando desde el lado
+  positivo del eje).
+- **Árboles**: cada nodo tiene como mucho un padre (dos padres, o el mismo hijo
+  repetido, = error) y no hay ciclos. Para los ciclos se sube de padre en padre
+  marcando los nodos que ya llegan a una raíz, así cada nodo se visita una vez
+  (O(N)). Trampa vista: subir hasta arriba desde CADA nodo es O(N²) y una cadena de
+  100.000 nodos tardaba 30 s.
+- **Escenas**: sus nodos tienen que existir y ser raíces. `scene`, si viene, válido.
+- **`instances`**: qué escena: `scene`; si no, la 0; sin escenas, todas las raíces;
+  sin nodos, cada malla en el origen. Recorrido en profundidad con pila propia (sin
+  recursión: una cadena larga no desborda la pila), padre antes que hijos y hermanos
+  en el orden del fichero; `world = root * ... * padre * local`. Solo salen los
+  nodos con malla.
+- Se ignoran `camera`, `skin`, `weights` y las animaciones.
+
+Pruebas (`tests/test_gltf`): 15 cuaterniones (contra `rotateX/Y/Z` en 4 ángulos, 90°
+en Y y 120° alrededor de (1,1,1)); 16 nodos a mano (TRS aplicado a puntos, `matrix`,
+jerarquía, las tres formas de elegir escena, matriz raíz, cuaternión casi unitario,
+cadena de 100.000 nodos); 17 errores (16); 18 Khronos (Box: la matriz de su nodo
+raíz es `rotateX(-90°)` y el cubo colocado sigue con volumen 1; Duck, OrientationTest,
+AlphaBlendModeTest y BoxTextured sin espejos, determinante > 0).

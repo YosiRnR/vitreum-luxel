@@ -17,6 +17,7 @@ add_executable(test_gltf
     "$<TARGET_PROPERTY:luxel_3d,SOURCE_DIR>/src/gltf_mesh.cpp"
     "$<TARGET_PROPERTY:luxel_3d,SOURCE_DIR>/src/gltf_material.cpp"
     "$<TARGET_PROPERTY:luxel_3d,SOURCE_DIR>/src/gltf_model.cpp"
+    "$<TARGET_PROPERTY:luxel_3d,SOURCE_DIR>/src/gltf_node.cpp"
 )
 
 target_include_directories(test_gltf PRIVATE

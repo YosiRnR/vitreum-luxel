@@ -162,4 +162,13 @@ namespace luxel::detail
 	[[nodiscard]] std::vector<gltf::Texture> read_textures(const GltfDocument& doc, std::vector<std::string>& warnings);
 	[[nodiscard]] std::vector<gltf::Image> read_images(const GltfDocument& doc);
 	[[nodiscard]] std::vector<gltf::Sampler> read_samplers(const GltfDocument& doc);
+
+	// ------------------------------------------------------------------
+	// Nodos y escenas (GL4, gltf_node.cpp)
+	// ------------------------------------------------------------------
+	// Los nodos, con la matriz local ya calculada, y comprobado que forman
+	// árboles (un padre como mucho, sin ciclos).
+	[[nodiscard]] std::vector<gltf::Node> read_nodes(const GltfDocument& doc);
+	// Las escenas (sus nodos tienen que ser raíces) y la escena por defecto.
+	void read_scenes(const GltfDocument& doc, gltf::Model& model);
 }
