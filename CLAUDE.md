@@ -1142,8 +1142,21 @@ Este proyecto es para APRENDER, no para conseguir código rápido. Eres mi tutor
   compila (es OTRA función) y falla al enlazar. `test_renderer3d` 20-22
   (materiales y errores de `usemtl`; pliegue suelo/pared en el que cada parte
   tiene sus normales; MapleTree_1, Bush_Flowers, Rock_1 y Grass_Large de
-  Quaternius con `LUXEL_TEST_ASSETS_DIR`, que se salta si faltan). Siguiente:
-  M5b (materiales de dos caras).
+  Quaternius con `LUXEL_TEST_ASSETS_DIR`, que se salta si faltan).
+  M5b hecho (escrito por el asistente, a petición del usuario):
+  `MaterialDescriptor::two_sided` (por defecto false). Cuatro pipelines en
+  `m_pipelines` (array), número = tipo * 2 + two_sided (`pipeline_number`,
+  también clave de `DrawKey::pipeline`): Lit, Lit dos caras, Unlit, Unlit dos
+  caras; `CullMode::None` en los de dos caras; se crean todos en el
+  constructor (nada de crear pipelines a mitad de frame). `Material` y
+  `Submission` guardan el número de pipeline en vez del tipo (adiós a
+  `pipeline_for`). `lit_ps.hlsl`: `bool is_front : SV_IsFrontFace` y la normal
+  se voltea por detrás (si no, la cara de atrás de una hoja se iluminaría con
+  la luz de la de delante); `unlit_ps` no cambia. `SV_IsFrontFace` usa el mismo
+  criterio que el culling, así que con el viewport invertido sigue siendo
+  correcto. `test_deferred` 44 (los cuatro mezclados = 4 cambios de pipeline,
+  quads vistos por detrás, sin avisos). No hay comprobación de píxeles: se verá
+  en el juego (M5c). Siguiente: M5c (vegetación de Quaternius en el juego).
   Visto: Visual Studio dejó `.vs/CMakeWorkspaceSettings.json` con
   `"enableCMake": false` (sin configuraciones ni objetivos); se arregla con VS
   cerrado borrando `.vs` (es solo estado del IDE) o poniéndolo a `true`.

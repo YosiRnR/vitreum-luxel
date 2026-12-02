@@ -374,8 +374,10 @@ Decidido con el usuario:
       vacías, cada una con sus vértices, índices desde 0 y normales solo de
       sus caras. Casos 20-22 de `test_renderer3d` (el 22, con los OBJ de
       Quaternius).
-    - M5b: materiales de dos caras (sin culling, normal volteada en el PS con
-      `SV_IsFrontFace`).
+    - M5b (hecho): `MaterialDescriptor::two_sided`. Cuatro pipelines (tipo x
+      culling `Back`/`None`), número = tipo * 2 + two_sided, también clave de
+      orden. El PS Lit voltea la normal por detrás con `SV_IsFrontFace` (mismo
+      criterio que el culling). Caso 44 de `test_deferred`.
     - M5c: árboles, arbustos y flores de Quaternius en el juego.
 - **G. Juego "Iria 2.5D"** (`games/iria25d/`). Un juego pequeño sobre el
   motor para que sea él quien diga qué falta (y qué necesita la R6), en vez de
