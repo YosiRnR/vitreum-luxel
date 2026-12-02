@@ -1,0 +1,124 @@
+# Lector de glTF 2.0 (hito GL)
+
+Cargador de glTF 2.0 propio para `luxel_3d`, sin librerías de terceros (ni cgltf
+ni tinygltf). Lee `.gltf` (JSON + `.bin` + imágenes) y `.glb` (todo en uno), que
+son los formatos que ya admite `tools/level_editor` (con el `GLTFLoader` de
+three.js) y que usarán los niveles de G4. El JSON lo lee `luxel_json` (hito J).
+
+## Decisiones (acordadas)
+
+- **El núcleo no lee ficheros.** Recibe los bytes del `.gltf` o del `.glb` (se
+  distinguen por el número mágico `glTF` del principio) y, para lo que esté en
+  otro fichero, llama a un callback de la aplicación:
+
+  ```cpp
+  using LoadExternal = std::function<std::optional<std::vector<std::byte>>(std::string_view uri)>;
+  ```
+
+  El callback recibe la URI ya sin escapes `%XX` (`"Box%200.bin"` -> `"Box 0.bin"`)
+  y devuelve los bytes o `nullopt` si no existe. Las URI `data:...;base64,...`
+  las decodifica el propio núcleo (no llaman al callback).
+- **Las imágenes no se decodifican aquí**: el núcleo no sabe de PNG. Devuelve
+  cada imagen como sus bytes (si viene dentro del `.glb` o en una URI `data:`) o
+  como su URI (si es un fichero aparte); la aplicación la abre con `stb_image` y
+  crea la textura.
+- **Salida solo de CPU** (se prueba sin GPU), parecida a `parse_obj_parts`: una
+  malla (`MeshData`) por primitiva con su número de material; materiales,
+  texturas, imágenes y samplers como datos; nodos con su matriz y una función
+  que aplana la escena en pares (malla, matriz del mundo). Quien sube a la GPU y
+  crea los `MaterialHandle` es la aplicación (como `NatureLibrary` con los OBJ).
+- **Materiales**, lo que encaja con `Renderer3D`:
+  `pbrMetallicRoughness.baseColorFactor` -> `base_color` (glTF lo da ya en
+  LINEAL; `MaterialDescriptor::base_color` es sRGB: hay que convertir),
+  `baseColorTexture` -> `base_texture` (sRGB), `alphaMode` `MASK` +
+  `alphaCutoff` (0,5 por defecto) -> `alpha_cutoff`, `doubleSided` ->
+  `two_sided`. `BLEND` se dibuja como opaco y queda marcado (el renderer aún no
+  tiene transparencia).
+- **Convenciones**: glTF es +Y arriba, mano derecha, metros y caras frontales
+  antihorarias, como luxel. Su UV ya tiene la (0, 0) arriba a la izquierda de la
+  imagen: **no se voltea la V** (en OBJ sí).
+- **Normales que falten**: la especificación pide normales PLANAS (cada
+  triángulo la suya), así que los vértices se separan por triángulo. Es lo
+  contrario que el M3 del OBJ (suavizadas por posición).
+- **Errores**: `std::runtime_error` con la ruta dentro del JSON:
+  `gltf: accessors[3]: se sale de su bufferView (...)`. Lo que no entendemos se
+  rechaza (mejor enterarse que dibujar algo raro):
+  - `extensionsRequired` con cualquier extensión (Draco y meshopt, que el editor
+    sí admite, quedan fuera);
+  - accessors `sparse`, primitivas que no sean triángulos (`mode` 4).
+  Lo opcional que no usamos se ignora sin avisar: `COLOR_0`, `TEXCOORD_1` y
+  siguientes, `TANGENT`, `KHR_texture_transform` (si no es obligatoria),
+  animaciones, pieles, cámaras y luces.
+- **Por dentro, `detail::`** (`luxel_3d/src/gltf_*.{h,cpp}`), solo std +
+  `luxel_json`: `luxel_3d` enlaza con `luxel_json` en PRIVADO; la cabecera
+  pública `luxel/gltf.h` no ve el JSON.
+
+## Sub-hitos
+
+- **GL1: contenedor y datos.** `.glb` (cabecera de 12 bytes y trozos `JSON` y
+  `BIN`), base64 de las URI `data:`, `%XX` de las URI relativas, `buffers` por
+  callback, `bufferViews` y `accessors` validados (tipos de componente,
+  `normalized`, `byteStride`, que nada se salga), y lectura de un accessor como
+  `float` o como índices `uint32`. Test nuevo `tests/test_gltf` (sin GPU), con
+  bytes hechos a mano y los modelos de Khronos si están.
+- **GL2: mallas.** Primitivas -> `MeshData` (`POSITION` obligatorio, `NORMAL`,
+  `TEXCOORD_0`), índices u8/u16/u32 o ninguno (0..n-1), normales planas si
+  faltan.
+- **GL3: materiales, texturas, imágenes y samplers.**
+- **GL4: nodos.** TRS (`translation`, `rotation` como cuaternión,
+  `scale`) o `matrix`, jerarquía, escena por defecto (`scene`, o la 0), ciclos
+  detectados; `instances()` = la escena aplanada.
+- **GL5: en el juego.** Cargarlo en `games/iria25d` (o `test_1`): resolver
+  ficheros, decodificar imágenes con stb, texturas sRGB, materiales; comprobado
+  con capturas.
+
+## Modelos de prueba
+
+En `tests/assets/gltf/` (sin versionar), de
+[KhronosGroup/glTF-Sample-Assets](https://github.com/KhronosGroup/glTF-Sample-Assets):
+`Box` (`.gltf` + `.bin` y `.glb`), `BoxEmbedded` (el `Box.gltf` con el buffer en
+una URI `data:`), `BoxTextured` (`.gltf` + `.bin` + PNG y `.glb`), `Duck`
+(ídem), `OrientationTest.glb` y `AlphaBlendModeTest.glb`. Las licencias de cada
+uno están en su carpeta del repositorio de Khronos.
+
+## GL1 en detalle
+
+Ficheros (`luxel_3d/src/`):
+
+| Fichero | Qué es |
+|---|---|
+| `gltf_document.h` | `detail::`: `GltfDocument`, `BufferView`, `Accessor`, `ComponentType`, `gltf_error`, y las funciones de abajo |
+| `gltf_container.cpp` | `split_glb` (trozos del `.glb`), `decode_data_uri`, `decode_uri_percent` |
+| `gltf_base64.cpp` | `decode_base64` (escrita por el usuario) |
+| `gltf_document.cpp` | `read_gltf_document`: JSON, `asset`, `extensionsRequired`, `buffers`, `bufferViews`, `accessors` |
+| `gltf_accessor.cpp` | `read_accessor_floats`, `read_accessor_indices` |
+| `gltf_element.cpp` | `read_element` (escrita por el usuario): un elemento con `byteStride` y `normalized` |
+
+Reglas de validación (de la especificación):
+
+- `.glb`: `magic` = `0x46546C67` ("glTF"), `version` = 2, `length` <= tamaño
+  del fichero (se usa solo hasta ahí). Trozos de 8 bytes de cabecera (longitud,
+  tipo) alineados a 4; el primero TIENE que ser `JSON` (`0x4E4F534A`); el
+  segundo, si es `BIN` (`0x004E4942`), es el `buffer` 0 sin `uri`; los trozos de
+  tipo desconocido se saltan.
+- `asset.version` empieza por `"2."`; `asset.minVersion`, si viene, es `"2.0"`.
+- `buffers[i]`: `byteLength` >= 1; sin `uri` solo el 0 y solo en un `.glb` con
+  trozo `BIN` (que puede traer hasta 3 bytes de relleno de más); los bytes
+  obtenidos tienen que llegar a `byteLength` (lo que sobre se recorta).
+- `bufferViews[i]`: `buffer` válido, `byteOffset` (0 por defecto) +
+  `byteLength` <= el buffer; `byteStride`, si viene, de 4 a 252 y múltiplo de 4.
+- `accessors[i]`: `componentType` 5120 (i8), 5121 (u8), 5122 (i16), 5123 (u16),
+  5125 (u32) o 5126 (float); `type` SCALAR, VEC2, VEC3, VEC4, MAT2, MAT3, MAT4;
+  `count` >= 1; `normalized` solo con i8/u8/i16/u16; `byteOffset` múltiplo del
+  tamaño de la componente; stride = `byteStride` del view o, si no hay, el
+  tamaño del elemento, y tiene que ser >= el tamaño del elemento; el último
+  elemento acaba dentro del view (`byteOffset + stride * (count - 1) +
+  tamaño_elemento <= byteLength`); sin `bufferView` = todo ceros; `sparse` =
+  error.
+- Lectura como `float` (`read_accessor_floats`): enteros normalizados a [0, 1]
+  (`c / 255`, `c / 65535`) o [-1, 1] (`max(c / 127, -1)`, `max(c / 32767, -1)`);
+  sin normalizar, el valor entero tal cual. Las matrices (MAT*) no se leen así
+  (tienen relleno por columnas con componentes de 1 y 2 bytes).
+- Lectura como índices (`read_accessor_indices`): SCALAR, u8/u16/u32, sin
+  `normalized`; se lee el entero directamente (un `float` no representa todos
+  los `uint32`).

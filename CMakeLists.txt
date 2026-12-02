@@ -17,6 +17,7 @@ add_subdirectory(tests/test_renderer3d)
 add_subdirectory(tests/test_ui)
 add_subdirectory(tests/test_ttf)
 add_subdirectory(tests/test_json)
+add_subdirectory(tests/test_gltf)    # lector de glTF de luxel_3d (hito GL)
 add_subdirectory(tests/test_iria25d)   # lógica del juego sin GPU (hito G)
 
 add_subdirectory(games/iria25d)   # el juego (hito G): usa vitreum, luxel_2d, luxel_3d y luxel_ttf

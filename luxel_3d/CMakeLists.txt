@@ -10,6 +10,7 @@ project(luxel_3d LANGUAGES CXX)
 # R5f-2: Renderer3D con el material "Lit".
 # R5f-3: materiales (Lit y Unlit, color y textura) y orden de dibujo.
 # M: lector de OBJ (parse_obj: texto -> MeshData; no lee ficheros).
+# GL: lector de glTF (docs/gltf-design.md; tampoco lee ficheros).
 add_library(luxel_3d STATIC
     "include/luxel/mesh.h"
     "src/mesh.cpp"
@@ -22,6 +23,13 @@ add_library(luxel_3d STATIC
     "src/obj_reader.h"
     "src/obj_reader.cpp"
     "src/obj_mesh.cpp"
+    "include/luxel/gltf.h"
+    "src/gltf_document.h"
+    "src/gltf_container.cpp"
+    "src/gltf_base64.cpp"
+    "src/gltf_document.cpp"
+    "src/gltf_accessor.cpp"
+    "src/gltf_element.cpp"
 )
 
 # Shaders de Renderer3D, incrustados como cabeceras privadas (mesh_vs_spv.h,
@@ -42,6 +50,10 @@ target_include_directories(luxel_3d
 
 # PUBLIC: mesh.h y renderer3d.h incluyen cabeceras de luxel (device.h, math...).
 target_link_libraries(luxel_3d PUBLIC luxel)
+
+# PRIVATE: el lector de glTF usa luxel_json por dentro; la cabecera pública
+# luxel/gltf.h no lo ve.
+target_link_libraries(luxel_3d PRIVATE luxel_json)
 
 target_compile_features(luxel_3d PUBLIC cxx_std_20)
 
