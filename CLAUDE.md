@@ -1019,7 +1019,7 @@ Este proyecto es para APRENDER, no para conseguir código rápido. Eres mi tutor
   el error apunte bien; en `as_int`, 2^63 - 1 no existe en double (se redondea a
   2^63): comparar con `<` contra la potencia de 2. `tests/test_json`: 13 casos.
   Siguiente: M5 y luego G4 (cargar los niveles de `tools/level_editor`).
-- En curso: hito GL (lector de glTF 2.0 en `luxel_3d`; diseño, reglas y sub-hitos
+- Hecho: hito GL (lector de glTF 2.0 en `luxel_3d`; diseño, reglas y sub-hitos
   GL1-GL5 en `docs/gltf-design.md`). No lee ficheros: recibe los bytes del `.gltf`
   o del `.glb` y pide lo externo con `gltf::LoadExternal` (`luxel/gltf.h`: URI sin
   `%XX` -> bytes o `nullopt`); las imágenes no se decodifican (bytes o URI para la
@@ -1075,7 +1075,25 @@ Este proyecto es para APRENDER, no para conseguir código rápido. Eres mi tutor
   origen; pila propia, sin recursión). `src/gltf_node.cpp`: árboles (un padre como
   mucho) y ciclos en O(N) marcando los nodos que ya llegan a una raíz (trampa vista:
   subir desde cada nodo es O(N²) y una cadena de 100.000 nodos tardaba 30 s).
-  `test_gltf`: 18 casos (15-18). Siguiente: GL5 (en el juego, con capturas).
+  `test_gltf`: 18 casos (15-18).
+  GL5 hecho (hito GL completo; escrito por el asistente): `games/iria25d/src/gltf_library.*`
+  (`GltfLibrary`, como `NatureLibrary`): `load(ruta en tests/assets)` cacheado y sin
+  lanzar (lee los `.bin` con un `LoadExternal` relativo a la carpeta del `.gltf`, ruta
+  desde `u8string`; imprime los `warnings`), un sampler de luxel por sampler de glTF
+  (por defecto trilineal con anisotropía x8; `MirroredRepeat` -> `Repeat` con aviso),
+  texturas sRGB con `load_texture_from_memory` (nuevo en `image_loading.*`,
+  `stbi_load_from_memory`; mipmaps salvo que el `minFilter` diga que no), materiales
+  `Lit` (`srgb_base_color`, `MASK` -> `alpha_cutoff` recortado a [0, 1], `doubleSided`
+  -> `two_sided`; sin material = `MaterialHandle{}`), `submit(renderer, modelo,
+  matriz)` y `fit(modelo, tamaño)` con la caja de la escena ya colocada. En el juego:
+  Duck (`.glb`), BoxTextured (`.gltf` + `.bin` + PNG), OrientationTest y
+  AlphaBlendModeTest al fondo, a la vista desde el principio. Comprobado con
+  capturas: logo de la caja derecho (la V sin voltear es correcta), +X rojo / +Y
+  verde / +Z azul en OrientationTest, recortes por alfa a distintas alturas, sin
+  avisos de validación (solo el aviso de `BLEND`). Trampa vista: `\n` y tildes
+  escritos desde un heredoc de Bash con `py` salen rotos (salto de línea real dentro
+  del literal, UTF-8 doble): editar con Edit/Write. Pendiente en
+  `docs/gltf-design.md` (BLEND, `MirroredRepeat`, `TEXCOORD_1`, animaciones, Draco...).
 - En curso: hito G, el juego "Iria 2.5D" (`games/iria25d/`, fuera de `tests/`:
   es una aplicación). Iria avanza en X con algo de profundidad en Z; plan
   G1-G3 en `docs/renderers-design.md`. Más adelante, añadir a Elia (la
