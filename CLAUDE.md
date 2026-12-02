@@ -1183,8 +1183,17 @@ Este proyecto es para APRENDER, no para conseguir código rápido. Eres mi tutor
   plantas, 25 modelos, 12 materiales; 180 objetos y 3 pipelines en pantalla
   (Lit, Lit de dos caras, Unlit), sin avisos de validación. Carga: 4,7 s en
   Debug (sobre todo stb con los PNG de 2048 de las cortezas + mipmaps).
-  Pendiente: carga más rápida (Release, texturas más pequeñas o caché) y los
-  mapas de normales (`*_Normal.png`) sin usar.
+  Pendiente: carga más rápida y los mapas de normales (`*_Normal.png`) sin
+  usar. Medido: en Release la vegetación carga en 1,6 s (4,7 en Debug); casi
+  todo debe de ser decodificar PNG. Plan acordado (aparcado, para hacer con el
+  usuario, que quiere aprender hilos): medir por fases; separar
+  `decode_image(ruta)` (solo CPU: std + stb, píxeles en un `vector`, error
+  como texto; la escribe el usuario) de la creación de la textura (hilo
+  principal: el asignador y `submit_immediate` son monohilo); `NatureLibrary`
+  en fases (leer OBJ y apuntar materiales -> `std::async(std::launch::async,
+  ...)` por PNG y `get()` -> crear texturas, materiales y mallas). Ojo:
+  `stbi_set_flip_vertically_on_load` es global (llamarla una vez antes de los
+  hilos) y mirar si `stbi_failure_reason` es `thread_local` (`STBI_THREAD_LOCAL`).
   M5d hecho (asistente): las hojas lejanas ya no adelgazan. Los mipmaps
   promedian también el alfa (una hoja de 1 píxel opaco queda en 0,25 en el
   nivel 1) y con el umbral en 0,5 las copas lejanas perdían hojas. En los PS
