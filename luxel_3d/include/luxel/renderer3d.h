@@ -7,6 +7,7 @@
 #include <luxel/texture.h>
 #include <luxel/math/matrix4.h>
 #include <luxel/math/vectors.h>
+#include <array>
 #include <cstdint>
 #include <vector>
 
@@ -65,6 +66,14 @@ namespace luxel
 	//                 0 = apagado (ningún alfa es menor que 0). De 0 a 1;
 	//                 fuera de ese rango o NaN, invalid_argument. El borde
 	//                 sale duro (un píxel está o no está), no semitransparente.
+	//   two_sided:    se ve por las dos caras (M5b): sin culling. Para las
+	//                 hojas de los árboles, la hierba o una tela: superficies
+	//                 de UN solo plano que hay que ver desde los dos lados. En
+	//                 Lit, por detrás la normal se da la vuelta (la cara de
+	//                 atrás se ilumina como si fuera su propio lado, no con la
+	//                 luz de la de delante). Cuesta un pipeline distinto: no
+	//                 lo actives en mallas cerradas (un cubo, una roca), que
+	//                 solo dibujarían de más por dentro.
 	struct MaterialDescriptor
 	{
 		MaterialType type{ MaterialType::Lit };
@@ -73,6 +82,7 @@ namespace luxel
 		Sampler* sampler{ nullptr };
 		math::Vector2f uv_scale{ 1.0f, 1.0f };
 		float alpha_cutoff{ 0.0f };
+		bool two_sided{ false };
 	};
 
 	// El trozo de la textura que usa UN envío (G2): la UV de la malla (ya
@@ -168,10 +178,14 @@ namespace luxel
 		struct ObjectRecord;
 		struct MaterialRecord;
 
+		// Uno por combinación de MaterialType y two_sided (M5b):
+		// número = tipo * 2 + two_sided (ver pipeline_number en el .cpp).
+		static constexpr uint32_t k_pipeline_count = 4;
+
 		// Lo que el renderer guarda de cada material.
 		struct Material
 		{
-			MaterialType type;
+			uint32_t pipeline;      // número del pipeline que lo dibuja
 			Ref<Texture> texture;   // los Ref mantienen vivo lo que usa su registro
 			Ref<Sampler> sampler;
 		};
@@ -179,14 +193,11 @@ namespace luxel
 		struct Submission
 		{
 			const Mesh* mesh;
-			MaterialType type;      // del material: decide el pipeline
+			uint32_t pipeline;      // del material
 		};
 
-		GraphicsPipeline& pipeline_for(MaterialType type);
-
 		Ref<Device> m_device;                   // el device no muere antes que el renderer
-		Ref<GraphicsPipeline> m_lit_pipeline;
-		Ref<GraphicsPipeline> m_unlit_pipeline;
+		std::array<Ref<GraphicsPipeline>, k_pipeline_count> m_pipelines;
 		Ref<Texture> m_white_texture;
 		Ref<Sampler> m_default_sampler;
 

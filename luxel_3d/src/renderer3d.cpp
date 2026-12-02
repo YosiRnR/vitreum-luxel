@@ -60,10 +60,12 @@ namespace luxel
 			return { v.x, v.y, v.z, w };
 		}
 
-		// Número de pipeline para ordenar (DrawKey::pipeline).
-		uint32_t pipeline_number(MaterialType type)
+		// Número de pipeline: posición en m_pipelines y clave para ordenar
+		// (DrawKey::pipeline). Lit = 0, Lit por las dos caras = 1, Unlit = 2,
+		// Unlit por las dos caras = 3.
+		uint32_t pipeline_number(MaterialType type, bool two_sided)
 		{
-			return static_cast<uint32_t>(type);
+			return static_cast<uint32_t>(type) * 2u + (two_sided ? 1u : 0u);
 		}
 	}
 
@@ -120,22 +122,28 @@ namespace luxel
 		static_assert(offsetof(MaterialRecord, alpha_cutoff) == 32);
 		static_assert(sizeof(PushConstants) == 28);
 
-		// Opacos, sin blending; cara de atrás fuera (las mallas de luxel_3d son
-		// antihorarias vistas desde fuera); profundidad con Less. Los dos
-		// pipelines comparten el VS: solo cambia cómo se colorea el píxel.
+		// Opacos, sin blending, profundidad con Less. Todos comparten el VS; el
+		// tipo decide el PS y two_sided el culling: cara de atrás fuera (las
+		// mallas de luxel_3d son antihorarias vistas desde fuera) o ninguna
+		// (M5b). Se crean los cuatro aunque no se usen: son baratos y así
+		// create_material no tiene que crear pipelines a mitad de un frame.
+		static_assert(static_cast<uint32_t>(MaterialType::Unlit) * 2u + 1u < k_pipeline_count);
 		GraphicsPipelineDescriptor pipeline_desc{
 			.vs_byte_code  = mesh_vs_spv,
-			.ps_byte_code  = lit_ps_spv,
 			.format        = color_format,
-			.cull_mode     = CullMode::Back,
 			.depth_format  = depth_format,
 			.depth_test    = true,
 			.depth_write   = true,
 			.depth_compare = CompareOp::Less
 		};
-		m_lit_pipeline = device.create_graphics_pipeline(pipeline_desc);
-		pipeline_desc.ps_byte_code = unlit_ps_spv;
-		m_unlit_pipeline = device.create_graphics_pipeline(pipeline_desc);
+		for (const MaterialType type : { MaterialType::Lit, MaterialType::Unlit }) {
+			pipeline_desc.ps_byte_code = type == MaterialType::Lit ? std::span<const uint32_t>(lit_ps_spv)
+			                                                       : std::span<const uint32_t>(unlit_ps_spv);
+			for (const bool two_sided : { false, true }) {
+				pipeline_desc.cull_mode = two_sided ? CullMode::None : CullMode::Back;
+				m_pipelines[pipeline_number(type, two_sided)] = device.create_graphics_pipeline(pipeline_desc);
+			}
+		}
 
 		// Textura blanca 1x1 (para los materiales sin textura: textura * color
 		// = color) y sampler por defecto: lineal con Repeat (en 3D la UV suele
@@ -162,16 +170,6 @@ namespace luxel
 
 	// Aquí y no en la cabecera: destruir los vectores necesita los registros completos.
 	Renderer3D::~Renderer3D() = default;
-
-	GraphicsPipeline& Renderer3D::pipeline_for(MaterialType type)
-	{
-		switch (type)
-		{
-		case MaterialType::Lit:   return *m_lit_pipeline;
-		case MaterialType::Unlit: return *m_unlit_pipeline;
-		}
-		throw std::logic_error("Renderer3D: MaterialType desconocido");
-	}
 
 	// ------------------------------------------------------------------------
 	// Materiales
@@ -209,7 +207,8 @@ namespace luxel
 			.alpha_cutoff  = desc.alpha_cutoff,
 			.padding       = {}
 		});
-		m_materials.push_back(Material{ desc.type, Ref<Texture>(&texture), Ref<Sampler>(&sampler) });
+		m_materials.push_back(Material{ pipeline_number(desc.type, desc.two_sided), Ref<Texture>(&texture),
+		                                Ref<Sampler>(&sampler) });
 		return MaterialHandle{ static_cast<uint32_t>(m_materials.size() - 1) };
 	}
 
@@ -267,7 +266,7 @@ namespace luxel
 			.padding        = {},
 			.uv_rect        = uv
 		});
-		m_submissions.push_back({ &mesh, m_materials[material.index].type });
+		m_submissions.push_back({ &mesh, m_materials[material.index].pipeline });
 	}
 
 	void Renderer3D::end()
@@ -292,7 +291,7 @@ namespace luxel
 		std::vector<detail::DrawKey> keys;
 		keys.reserve(object_count);
 		for (const Submission& sub : m_submissions) {
-			keys.push_back({ pipeline_number(sub.type), reinterpret_cast<std::uintptr_t>(sub.mesh) });
+			keys.push_back({ sub.pipeline, reinterpret_cast<std::uintptr_t>(sub.mesh) });
 		}
 		std::vector<uint32_t> order;
 		detail::order_draws(keys, order);
@@ -332,7 +331,7 @@ namespace luxel
 		CommandList& commands = frame.commands();
 		const std::span<const ObjectRecord> records = m_sorted_records;
 		const Mesh* bound_mesh = nullptr;                  // no reenlazar el index buffer si se repite la malla
-		const GraphicsPipeline* bound_pipeline = nullptr;  // ni el pipeline si se repite el tipo
+		const GraphicsPipeline* bound_pipeline = nullptr;  // ni el pipeline si se repite
 		for (uint32_t first = 0; first < object_count; first += k_max_objects_per_allocation)
 		{
 			const uint32_t count = std::min(k_max_objects_per_allocation, object_count - first);
@@ -342,7 +341,7 @@ namespace luxel
 			{
 				const Submission& sub = m_submissions[order[i]];
 
-				GraphicsPipeline& pipeline = pipeline_for(sub.type);
+				GraphicsPipeline& pipeline = *m_pipelines[sub.pipeline];
 				if (&pipeline != bound_pipeline) {
 					commands.bind_pipeline(pipeline);
 					bound_pipeline = &pipeline;

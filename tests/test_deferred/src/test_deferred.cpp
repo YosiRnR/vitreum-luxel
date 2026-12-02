@@ -1568,6 +1568,7 @@ static void test_mip_generation(vitreum::Window& window);   // caso 40
 static void test_sampler_anisotropy(vitreum::Window& window);   // caso 41
 static void test_renderer3d_sprites(vitreum::Window& window);   // caso 42
 static void test_renderer3d_fog(vitreum::Window& window);   // caso 43
+static void test_renderer3d_two_sided(vitreum::Window& window);   // caso 44
 
 int main()
 {
@@ -1632,6 +1633,7 @@ int main()
 
 	test_renderer3d_sprites(window);
 	test_renderer3d_fog(window);
+	test_renderer3d_two_sided(window);
 
 	std::cout << (g_failures == 0 ? "\nTODO OK\n" : "\nHAY FALLOS\n");
 	return g_failures == 0 ? 0 : 1;
@@ -2149,6 +2151,67 @@ static void test_renderer3d_fog(vitreum::Window& window)
 	r3d.submit(cube, luxel::math::Matrix4x4::translate({ 0.0f, -1.5f, -3.0f }));
 	r3d.end();
 	CHECK(r3d.last_draw_count() == 1);
+
+	cmd.end_rendering();
+	rig.end(*frame);
+	CHECK(rig.run_frame());
+}
+
+// 44. Renderer3D: materiales de dos caras (M5b). Los cuatro pipelines (Lit y
+//     Unlit, con y sin culling) mezclados en un lote se enlazan una vez cada
+//     uno; un quad visto POR DETRÁS (con two_sided se dibuja, con Back no) y
+//     el SV_IsFrontFace del PS Lit, sin avisos de validación.
+static void test_renderer3d_two_sided(vitreum::Window& window)
+{
+	std::cout << "[44] Renderer3D: materiales de dos caras (M5b)\n";
+	FrameRig rig(window);
+	const auto extent = rig.swapchain->extent();
+	auto depth = rig.device->create_texture({
+		.width = extent.width, .height = extent.height,
+		.format = luxel::Format::D32_Float,
+		.usage = luxel::TextureUsage::DepthAttachment
+	});
+	luxel::Renderer3D r3d(*rig.device, rig.swapchain->color_format(), luxel::Format::D32_Float);
+	luxel::Mesh quad(*rig.device, luxel::make_quad(1.0f, 1.0f));
+
+	const luxel::MaterialHandle lit = r3d.create_material({});
+	const luxel::MaterialHandle lit_two = r3d.create_material({ .base_color = { 0.3f, 0.8f, 0.3f, 1.0f }, .two_sided = true });
+	const luxel::MaterialHandle unlit = r3d.create_material({ .type = luxel::MaterialType::Unlit });
+	const luxel::MaterialHandle unlit_two = r3d.create_material({ .type = luxel::MaterialType::Unlit, .two_sided = true });
+	CHECK(r3d.material_count() == 5);
+
+	// La cámara en +Z mirando a -Z; make_quad mira a +Z (hacia ella). Girado
+	// media vuelta en Y, el quad enseña su cara de atrás.
+	luxel::Camera3D camera(60.0f, static_cast<float>(extent.width), static_cast<float>(extent.height), 0.1f, 100.0f);
+	camera.set_position({ 0.0f, 0.0f, 5.0f });
+	const auto backwards = luxel::math::Matrix4x4::rotateY(3.14159265f);
+
+	auto* frame = rig.begin();
+	CHECK(frame != nullptr);
+	if (frame == nullptr) { return; }
+	auto& cmd = frame->commands();
+	cmd.begin_rendering({ .clear = {}, .depth = depth.get() });
+
+	// Los cuatro, alternos y con la luz al otro lado del quad girado (la cara
+	// de atrás, con la normal volteada, mira a la cámara y a +Z; la luz viene de
+	// -Z: esa cara queda en sombra, solo ambiente).
+	const luxel::MaterialHandle materials[] = { lit, lit_two, unlit, unlit_two };
+	r3d.begin(*frame, camera, { .direction = { 0.0f, 0.0f, -1.0f } });
+	for (int i = 0; i < 16; ++i) {
+		const float x = -3.0f + 0.4f * static_cast<float>(i);
+		r3d.submit(quad, luxel::math::Matrix4x4::translate({ x, 0.0f, 0.0f }) * backwards, materials[i % 4]);
+	}
+	r3d.end();
+	CHECK(r3d.last_object_count() == 16);
+	CHECK(r3d.last_draw_count() == 16);
+	CHECK(r3d.last_pipeline_bind_count() == 4);
+
+	// Solo materiales de un tipo y de dos caras: un pipeline.
+	r3d.begin(*frame, camera, {});
+	r3d.submit(quad, backwards, lit_two);
+	r3d.submit(quad, luxel::math::Matrix4x4::translate({ 0.0f, 1.2f, 0.0f }), lit_two);   // y por delante
+	r3d.end();
+	CHECK(r3d.last_pipeline_bind_count() == 1);
 
 	cmd.end_rendering();
 	rig.end(*frame);

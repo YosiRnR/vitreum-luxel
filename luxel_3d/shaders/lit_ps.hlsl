@@ -51,7 +51,11 @@ struct PSInput
     float3 world_pos : TEXCOORD1; // posición en el mundo
 };
 
-float4 ps_main(PSInput input) : SV_Target
+// is_front: true si el píxel es de la cara de delante del triángulo (la
+// antihoraria vista desde la cámara, el mismo criterio que usa el culling).
+// Solo puede ser false en un material two_sided (M5b): con CullMode::Back las
+// caras de atrás ni llegan aquí.
+float4 ps_main(PSInput input, bool is_front : SV_IsFrontFace) : SV_Target
 {
     ByteAddressBuffer frame     = bindless_buffers[push_constants.frame_slot];
     ByteAddressBuffer objects   = bindless_buffers[push_constants.objects_slot];
@@ -76,7 +80,16 @@ float4 ps_main(PSInput input) : SV_Target
     // Hay que normalizar: la interpolación acorta la normal y la escala la
     // estira o la encoge (el suelo, aplastado a 0,2 en Y, la recibe de largo 5
     // y sin esto salía blanco puro).
-    const float ndotl     = max(dot(normalize(input.normal), light_dir), 0.0);
+    //
+    // Por detrás (M5b), la normal de la malla apunta HACIA EL OTRO LADO, lejos
+    // de la cámara. Sin darle la vuelta, una hoja iluminada por delante se
+    // vería igual de iluminada por detrás, aunque el sol esté justo al otro
+    // lado (y una hoja a contraluz saldría oscura por los dos). Dándole la
+    // vuelta, cada lado se ilumina como si fuera una cara propia.
+    float3 normal = normalize(input.normal);
+    if (!is_front)
+        normal = -normal;
+    const float ndotl     = max(dot(normal, light_dir), 0.0);
     const float3 lighting = ambient + light_color * ndotl;
 
     // Albedo = textura * color del material. Sin pow: una textura _SRGB ya

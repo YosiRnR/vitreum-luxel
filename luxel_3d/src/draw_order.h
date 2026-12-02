@@ -10,7 +10,7 @@
 namespace luxel::detail
 {
 	// Lo que decide el orden de un envío.
-	//   pipeline: número del pipeline (el MaterialType del material).
+	//   pipeline: número del pipeline (tipo de material y two_sided; ver renderer3d.cpp).
 	//   mesh:     identidad de la malla (su dirección como entero). El valor
 	//             no importa, solo que los iguales queden juntos.
 	struct DrawKey
