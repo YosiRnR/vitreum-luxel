@@ -1,6 +1,7 @@
 // Pruebas de la parte de CPU de luxel_3d (hito R5f), sin GPU:
 //   - order_draws (R5f-3): el orden de dibujo de Renderer3D.
 //   - el lector de OBJ (hito M): read_obj (M1) y parse_obj (M2, M3).
+//   - OBJ por material (M5a): usemtl en read_obj y parse_obj_parts.
 //   - make_cube y make_sphere: número de vértices e índices, normales de
 //     longitud 1 hacia fuera, UV en [0, 1], índices en rango y triángulos
 //     ANTIHORARIOS vistos desde fuera (el contrato de cara frontal de luxel).
@@ -14,6 +15,9 @@
 #include <luxel/obj.h>
 #include <clocale>
 #include <cstring>
+#include <fstream>
+#include <iterator>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <limits>
@@ -391,9 +395,14 @@ static void test_obj_read()
 	CHECK(same(obj.corners[10], -1, -2, -1));  // negativos tal cual
 	CHECK(same(obj.corners[12], -3, 1, 1));
 
+	// usemtl (M5a): las cuatro caras van tras "usemtl rojo".
+	CHECK(obj.materials.size() == 1 && obj.materials[0] == "rojo");
+	CHECK(f0.material == 0 && f3.material == 0);
+
 	// Vacío o solo comentarios: nada, sin error.
 	const ObjData empty = read_obj("# nada\n\n");
 	CHECK(empty.positions.empty() && empty.faces.empty());
+	CHECK(empty.materials.empty());
 	CHECK(read_obj("").faces.empty());
 }
 
@@ -709,6 +718,200 @@ static void test_make_quad()
 	CHECK(rejects(std::numeric_limits<float>::quiet_NaN(), 1.0f));
 }
 
+// ----------------------------------------------------------------------------
+// M5a: OBJ por material (usemtl).
+// ----------------------------------------------------------------------------
+
+// 20) read_obj apunta el material de cada cara: "" antes del primer usemtl,
+//     nombres sin repetir en orden de primer uso, un usemtl sin caras detrás no
+//     cuenta, el nombre es el resto de la línea (con espacios, sin comentario).
+static void test_obj_read_materials()
+{
+	using namespace luxel::detail;
+	std::cout << "[20] read_obj: usemtl\n";
+	const std::string_view text =
+		"v 0 0 0\nv 1 0 0\nv 0 1 0\n"           // 1-3
+		"f 1 2 3\n"                             // 4: sin material -> ""
+		"usemtl A\n"                            // 5
+		"f 1 2 3\n"                             // 6: A
+		"usemtl B\n"                            // 7: B sin caras: no se apunta
+		"usemtl C\n"                            // 8
+		"f 1 2 3\n"                             // 9: C
+		"usemtl A\n"                            // 10: A otra vez: el mismo número
+		"f 1 2 3\n"                             // 11
+		"usemtl \t nombre con espacios  # x\n"  // 12
+		"f 1 2 3\n";                            // 13
+	ObjData obj;
+	try { obj = read_obj(text); }
+	catch (const std::exception& e) { std::cout << "  " << e.what() << "\n"; check(false, "read_obj sin errores", __LINE__); return; }
+
+	const std::vector<std::string> expected = { "", "A", "C", "nombre con espacios" };
+	CHECK(obj.materials == expected);
+	CHECK(obj.faces.size() == 5);
+	if (obj.faces.size() == 5) {
+		CHECK(obj.faces[0].material == 0);
+		CHECK(obj.faces[1].material == 1);
+		CHECK(obj.faces[2].material == 2);
+		CHECK(obj.faces[3].material == 1);
+		CHECK(obj.faces[4].material == 3);
+	}
+
+	// Sin "" si todas las caras tienen material.
+	const ObjData named = read_obj("v 0 0 0\nv 1 0 0\nv 0 1 0\nusemtl X\nf 1 2 3\n");
+	CHECK(named.materials.size() == 1 && named.materials[0] == "X");
+
+	// usemtl sin nombre (o con solo un comentario) es un error.
+	expect_obj_error(read_obj, "v 0 0 0\nusemtl\n", 2, "usemtl", __LINE__);
+	expect_obj_error(read_obj, "usemtl   # nada\n", 1, "usemtl", __LINE__);
+}
+
+// Un pliegue de 90 grados entre dos materiales, sin normales en el fichero:
+//   suelo: dos triángulos en y = 0 (normal +Y), uno al principio y otro al
+//          final del fichero (la parte los junta);
+//   pared: un triángulo en x = 0 (normal +X) que comparte la arista v1-v2.
+// Con parse_obj, v1 y v2 promedian las dos normales; por partes, cada parte
+// solo ve sus caras y sus normales son las de su plano.
+static const char* k_fold_obj =
+	"v 0 0 0\n"     // 1  (arista compartida)
+	"v 0 0 1\n"     // 2  (arista compartida)
+	"v 1 0 0\n"     // 3
+	"v 0 1 0\n"     // 4
+	"v 1 0 1\n"     // 5
+	"usemtl suelo\n"
+	"f 1 2 3\n"
+	"usemtl pared\n"
+	"f 1 4 2\n"
+	"usemtl suelo\n"
+	"f 2 5 3\n";
+
+// 21) parse_obj_parts: partes en orden de primer uso, cada una con sus
+//     vértices, índices desde 0 y normales calculadas solo con sus caras.
+static void test_obj_parts()
+{
+	std::cout << "[21] parse_obj_parts\n";
+
+	std::vector<luxel::ObjPart> parts;
+	try { parts = luxel::parse_obj_parts(k_fold_obj); }
+	catch (const std::exception& e) { std::cout << "  " << e.what() << "\n"; check(false, "parse_obj_parts sin errores", __LINE__); return; }
+
+	CHECK(parts.size() == 2);
+	if (parts.size() != 2) { return; }
+	CHECK(parts[0].material == "suelo");
+	CHECK(parts[1].material == "pared");
+
+	const luxel::MeshData& floor = parts[0].mesh;
+	const luxel::MeshData& wall = parts[1].mesh;
+	CHECK(floor.indices.size() == 6);   // los dos triángulos del suelo juntos
+	CHECK(floor.vertices.size() == 4);  // v1, v2, v3, v5: no los de la pared
+	CHECK(wall.indices.size() == 3);
+	CHECK(wall.vertices.size() == 3);   // v1, v4, v2
+
+	// check_mesh: índices en rango (desde 0 en cada parte), normales de
+	// longitud 1 y triángulos antihorarios respecto a su normal.
+	const MeshStats sf = check_mesh(floor, __LINE__);
+	const MeshStats sw = check_mesh(wall, __LINE__);
+	CHECK(near(sf.area, 1.0, 1e-6));
+	CHECK(near(sw.area, 0.5, 1e-6));
+
+	// Normales: las de su plano, también en la arista compartida.
+	bool floor_up = true;
+	for (const auto& v : floor.vertices) {
+		if (!near(v.normal[0], 0.0) || !near(v.normal[1], 1.0) || !near(v.normal[2], 0.0)) { floor_up = false; }
+	}
+	CHECK(floor_up);
+	bool wall_x = true;
+	for (const auto& v : wall.vertices) {
+		if (!near(v.normal[0], 1.0) || !near(v.normal[1], 0.0) || !near(v.normal[2], 0.0)) { wall_x = false; }
+	}
+	CHECK(wall_x);
+
+	// parse_obj sigue juntándolo todo: 5 vértices, 9 índices, y en la arista
+	// compartida la normal es el promedio (diagonal entre +X y +Y).
+	const luxel::MeshData all = luxel::parse_obj(k_fold_obj);
+	CHECK(all.vertices.size() == 5);
+	CHECK(all.indices.size() == 9);
+	bool diagonal = false;
+	for (const auto& v : all.vertices) {
+		if (v.position[0] == 0.0f && v.position[1] == 0.0f && v.position[2] == 0.0f) {
+			diagonal = near(v.normal[0], v.normal[1], 1e-5) && v.normal[0] > 0.1 && near(v.normal[2], 0.0);
+		}
+	}
+	CHECK(diagonal);
+
+	// Caras antes del primer usemtl: la parte "" va la primera.
+	const std::vector<luxel::ObjPart> first =
+		luxel::parse_obj_parts("v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\nusemtl Z\nf 3 2 1\n");
+	CHECK(first.size() == 2 && first[0].material.empty() && first[1].material == "Z");
+
+	// Sin usemtl: una sola parte "", igual que parse_obj byte a byte.
+	const std::string cube_text = cube_obj(false);
+	const std::vector<luxel::ObjPart> cube = luxel::parse_obj_parts(cube_text);
+	const luxel::MeshData cube_all = luxel::parse_obj(cube_text);
+	CHECK(cube.size() == 1);
+	if (cube.size() == 1) {
+		CHECK(cube[0].material.empty());
+		bool equal = cube[0].mesh.indices == cube_all.indices && cube[0].mesh.vertices.size() == cube_all.vertices.size();
+		for (size_t i = 0; equal && i < cube_all.vertices.size(); ++i) {
+			equal = std::memcmp(&cube[0].mesh.vertices[i], &cube_all.vertices[i], sizeof(luxel::Vertex3D)) == 0;
+		}
+		CHECK(equal);
+	}
+
+	// Sin caras: ninguna parte (tampoco por un usemtl suelto).
+	CHECK(luxel::parse_obj_parts("").empty());
+	CHECK(luxel::parse_obj_parts("v 0 0 0\nusemtl a\n").empty());
+
+	// Los mismos errores que parse_obj, con su línea.
+	expect_obj_error(luxel::parse_obj_parts, "v 0 0 0\nv 1 0 0\nusemtl a\nf 1 2 3\n", 4, "fuera de rango", __LINE__);
+	expect_obj_error(luxel::parse_obj_parts, "v 0 0 0\nusemtl\n", 2, "usemtl", __LINE__);
+}
+
+// 22) Los OBJ de Quaternius (tests/assets, sin versionar; si faltan, se
+//     salta): las partes que tiene cada uno, y entre todas las mismas caras
+//     que parse_obj.
+static std::optional<std::string> read_asset(const std::string& relative)
+{
+	std::ifstream file(std::string(LUXEL_TEST_ASSETS_DIR) + "/" + relative, std::ios::binary);
+	if (!file) { return std::nullopt; }
+	return std::string(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+}
+
+static void test_obj_parts_quaternius()
+{
+	std::cout << "[22] parse_obj_parts: Quaternius\n";
+	struct Case { const char* file; std::vector<std::string> materials; };
+	const Case cases[] = {
+		{ "MapleTree_1.obj", { "MapleTree_Bark", "MapleTree_Leaves" } },
+		{ "Bush_Flowers.obj", { "Bush_Leaves", "Flowers" } },
+		{ "Rock_1.obj", { "Rock" } },
+		{ "Grass_Large.obj", { "None" } },
+	};
+	for (const Case& c : cases)
+	{
+		const std::optional<std::string> text =
+			read_asset(std::string("Quaternius Ultimate Stylized Nature Pack/OBJ/") + c.file);
+		if (!text) { std::cout << "  (no esta " << c.file << ": se salta)\n"; continue; }
+
+		const std::vector<luxel::ObjPart> parts = luxel::parse_obj_parts(*text);
+		std::vector<std::string> names;
+		size_t indices = 0;
+		bool in_range = true;
+		for (const luxel::ObjPart& p : parts) {
+			names.push_back(p.material);
+			indices += p.mesh.indices.size();
+			if (p.mesh.indices.empty() || p.mesh.indices.size() % 3 != 0) { in_range = false; }
+			for (const uint32_t i : p.mesh.indices) {
+				if (i >= p.mesh.vertices.size()) { in_range = false; break; }
+			}
+		}
+		const bool same_names = names == c.materials;
+		if (!same_names) { std::cout << "  " << c.file << ": materiales distintos de los esperados\n"; }
+		CHECK(same_names);
+		CHECK(in_range);
+		CHECK(indices == luxel::parse_obj(*text).indices.size());
+	}
+}
+
 int main()
 {
 	std::cout << std::unitbuf;
@@ -731,6 +934,9 @@ int main()
 	test_obj_smooth_uv_seam();
 	test_obj_smooth_tiny();
 	test_make_quad();
+	test_obj_read_materials();
+	test_obj_parts();
+	test_obj_parts_quaternius();
 
 	if (g_failures == 0) {
 		std::cout << "TODO OK\n";

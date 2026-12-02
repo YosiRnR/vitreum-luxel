@@ -4,6 +4,7 @@
 #include <charconv>
 #include <cmath>
 #include <limits>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <system_error>
@@ -131,10 +132,11 @@ namespace luxel::detail
 
 		bool is_ignored(std::string_view keyword)
 		{
-			// o/g: objetos y grupos; s: grupos de suavizado; usemtl/mtllib:
-			// materiales (fichero .mtl aparte); l/p: líneas y puntos sueltos;
-			// vp: parámetros de curvas. Ninguno cambia los triángulos.
-			constexpr std::string_view ignored[] = { "o", "g", "s", "usemtl", "mtllib", "l", "p", "vp" };
+			// o/g: objetos y grupos; s: grupos de suavizado; mtllib: el fichero
+			// .mtl (lo lee la aplicación, si quiere); l/p: líneas y puntos
+			// sueltos; vp: parámetros de curvas. Ninguno cambia los triángulos.
+			// (usemtl sí se lee desde el M5a: decide la parte de cada cara.)
+			constexpr std::string_view ignored[] = { "o", "g", "s", "mtllib", "l", "p", "vp" };
 			for (const std::string_view k : ignored) {
 				if (keyword == k) { return true; }
 			}
@@ -146,12 +148,39 @@ namespace luxel::detail
 			if (size > std::numeric_limits<uint32_t>::max()) { obj_error(line, "demasiados elementos"); }
 			return static_cast<uint32_t>(size);
 		}
+
+		// Lo que queda de la línea sin los espacios de los lados: el nombre de
+		// "usemtl" (por si lleva espacios, aunque Blender los cambia por '_').
+		std::string_view trim(std::string_view s)
+		{
+			while (!s.empty() && is_space(s.front())) { s.remove_prefix(1); }
+			while (!s.empty() && is_space(s.back())) { s.remove_suffix(1); }
+			return s;
+		}
+
+		// El número del material con ese nombre; si es nuevo, se añade al final
+		// (así quedan en el orden en que los usa la primera cara).
+		uint32_t find_or_add_material(ObjData& obj, std::string_view name, size_t line)
+		{
+			for (size_t i = 0; i < obj.materials.size(); ++i) {
+				if (obj.materials[i] == name) { return static_cast<uint32_t>(i); }
+			}
+			obj.materials.emplace_back(name);
+			return count_u32(obj.materials.size() - 1, line);
+		}
 	}
 
 	ObjData read_obj(std::string_view text)
 	{
 		ObjData obj;
 		size_t line_number = 0;
+
+		// El material de las caras que vengan: el nombre del último "usemtl"
+		// ("" antes del primero) y su número en obj.materials. El número se
+		// busca con la primera cara que lo use, no en el "usemtl": así un
+		// "usemtl" sin caras detrás no deja un material vacío en la lista.
+		std::string_view material_name;
+		std::optional<uint32_t> material_index;
 
 		while (!text.empty())
 		{
@@ -191,8 +220,13 @@ namespace luxel::detail
 			}
 			else if (keyword == "f")
 			{
+				if (!material_index) {
+					material_index = find_or_add_material(obj, material_name, line_number);
+				}
+
 				ObjFace face;
 				face.line = line_number;
+				face.material = *material_index;
 				face.first_corner = count_u32(obj.corners.size(), line_number);
 				face.position_count = count_u32(obj.positions.size(), line_number);
 				face.uv_count = count_u32(obj.uvs.size(), line_number);
@@ -208,6 +242,16 @@ namespace luxel::detail
 				}
 				obj.faces.push_back(face);
 			}
+			else if (keyword == "usemtl")
+			{
+				// El nombre es el resto de la línea tras la palabra clave (ya sin
+				// el comentario). keyword es un trozo de line: su final dice dónde.
+				const size_t after_keyword = static_cast<size_t>(keyword.data() - line.data()) + keyword.size();
+				const std::string_view name = trim(line.substr(after_keyword));
+				if (name.empty()) { obj_error(line_number, "'usemtl' sin nombre de material"); }
+				material_name = name;
+				material_index.reset();
+			}
 			else if (!is_ignored(keyword))
 			{
 				obj_error(line_number, "palabra clave desconocida \"" + std::string(keyword) + "\"");
@@ -222,6 +266,7 @@ namespace luxel
 {
 	MeshData parse_obj(std::string_view text)
 	{
-		return detail::build_obj_mesh(detail::read_obj(text));
+		const auto obj = detail::read_obj(text);
+		return detail::build_obj_mesh(obj, obj.faces);
 	}
 }

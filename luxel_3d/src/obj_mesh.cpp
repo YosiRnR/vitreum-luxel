@@ -1,6 +1,7 @@
 #include "obj_reader.h"
 
 #include <luxel/math/vectors.h>
+#include <luxel/obj.h>
 #include <cmath>
 #include <cstdint>
 #include <functional>
@@ -9,6 +10,9 @@
 #include <string_view>
 #include <unordered_map>
 #include <vector>
+#include <utility>
+#include <span>
+#include <algorithm>
 
 // Paso 2 del lector de OBJ: ObjData (en crudo) -> MeshData.
 //
@@ -83,7 +87,7 @@ namespace luxel::detail
 
 	} // namespace
 
-	MeshData build_obj_mesh(const ObjData& obj)
+	MeshData build_obj_mesh(const ObjData& obj, std::span<const ObjFace> faces)
 	{
 		MeshData mesh;
 		// Esquina -> índice en mesh.vertices.
@@ -98,7 +102,7 @@ namespace luxel::detail
 		std::vector<uint8_t> needs_normal;
 		std::vector<uint32_t> pos_indices;
 
-		for (const auto& face : obj.faces)
+		for (const auto& face : faces)
 		{
 			face_indices.clear();
 
@@ -233,4 +237,39 @@ namespace luxel::detail
 
 		return mesh;
 	}
-}
+
+} // namespace luxel::detail
+
+namespace luxel
+{
+	std::vector<ObjPart> parse_obj_parts(std::string_view text)
+	{
+		auto obj_data = detail::read_obj(text);
+
+		std::stable_sort(obj_data.faces.begin(), obj_data.faces.end(),
+			[](const detail::ObjFace& a, const detail::ObjFace& b) {
+				return a.material < b.material;
+			});
+
+		std::vector<ObjPart> parts;
+		parts.reserve(obj_data.materials.size());
+
+		size_t i = 0;
+		while (i < obj_data.faces.size())
+		{
+			const auto material_index   = obj_data.faces[i].material;
+			const std::string& material = obj_data.materials[material_index];
+			size_t j = i + 1;
+			while (j < obj_data.faces.size() && obj_data.faces[j].material == material_index) {
+				++j;
+			}
+			std::span<const detail::ObjFace> faces_span(obj_data.faces.data() + i, j - i);
+			i = j;
+			auto mesh_part = detail::build_obj_mesh(obj_data, faces_span);
+			parts.push_back({ material, std::move(mesh_part) });
+		}
+
+		return parts;
+	}
+
+} // namespace luxel

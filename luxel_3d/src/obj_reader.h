@@ -14,8 +14,10 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <string>
 #include <string_view>
 #include <vector>
+#include <span>
 
 namespace luxel::detail
 {
@@ -43,6 +45,7 @@ namespace luxel::detail
 	struct ObjFace
 	{
 		size_t line = 0;               // para los mensajes de error
+		uint32_t material = 0;         // número en ObjData::materials (M5a)
 		uint32_t first_corner = 0;
 		uint32_t corner_count = 0;     // 3 o más
 		uint32_t position_count = 0;
@@ -57,6 +60,10 @@ namespace luxel::detail
 		std::vector<std::array<float, 3>> normals; // tal cual (puede que sin normalizar)
 		std::vector<ObjCorner> corners;
 		std::vector<ObjFace> faces;
+		// Nombres de material (los de "usemtl"; "" = las caras de antes del primero),
+		// sin repetir y en el orden en que los usa la primera cara. Solo están los
+		// que usa alguna cara: un "usemtl" sin caras detrás no se apunta.
+		std::vector<std::string> materials;
 	};
 
 	// Lanza std::runtime_error("obj línea <line>: <message>"). La usan los dos
@@ -69,5 +76,5 @@ namespace luxel::detail
 	[[nodiscard]] ObjData read_obj(std::string_view text);
 
 	// Paso 2 (M2 y M3). Lanza obj_error si un índice se sale de lo definido.
-	[[nodiscard]] MeshData build_obj_mesh(const ObjData& obj);
+	[[nodiscard]] MeshData build_obj_mesh(const ObjData& obj, std::span<const ObjFace> faces);
 }

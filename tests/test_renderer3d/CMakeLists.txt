@@ -19,6 +19,12 @@ target_include_directories(test_renderer3d PRIVATE
     "$<TARGET_PROPERTY:luxel,SOURCE_DIR>/include"      # lo que incluye mesh.h (device.h, buffer.h...)
 )
 
+# Ruta absoluta de tests/assets (sin versionar), para el caso 22: los OBJ de
+# Quaternius. Si faltan, el caso se salta. Igual que en test_1.
+target_compile_definitions(test_renderer3d PRIVATE
+    "LUXEL_TEST_ASSETS_DIR=\"${CMAKE_SOURCE_DIR}/tests/assets\""
+)
+
 target_compile_features(test_renderer3d PRIVATE cxx_std_20)
 
 set_target_properties(test_renderer3d PROPERTIES
