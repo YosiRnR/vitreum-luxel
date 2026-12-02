@@ -258,6 +258,28 @@ Game::Game(luxel::Device& device, luxel::Format color_format)
 	m_props.push_back({ load_obj_model(device, "teapot.obj",  1.8f), {  5.0f, 0.0f, -2.6f }, 2.2f });
 	m_props.push_back({ load_obj_model(device, "cow.obj",     2.2f), { 14.0f, 0.0f,  2.6f }, -0.6f });
 
+	// glTF (GL5): los modelos de prueba de Khronos (tests/assets/gltf, sin
+	// versionar), al fondo del camino y a la vista desde el principio. Cada
+	// uno prueba algo: el pato, la textura dentro del .glb; la caja, el .gltf
+	// con el .bin y el PNG aparte y la matriz de su nodo raíz; OrientationTest,
+	// la jerarquía de nodos con giros; AlphaBlendModeTest, el recorte por alfa.
+	m_gltf = std::make_unique<GltfLibrary>(device, m_r3d);
+	struct GltfPlacement { const char* file; float size; float x; float z; float yaw; };
+	const GltfPlacement placements[] = {
+		{ "gltf/Duck/Duck.glb",                               1.4f, -4.5f, -2.5f,  0.6f },
+		{ "gltf/BoxTextured/BoxTextured.gltf",                1.0f, -1.8f, -2.6f,  0.5f },
+		{ "gltf/OrientationTest/OrientationTest.glb",         2.5f,  2.0f, -4.5f, -0.4f },
+		{ "gltf/AlphaBlendModeTest/AlphaBlendModeTest.glb",   3.5f,  8.5f, -4.0f,  0.0f },
+	};
+	for (const GltfPlacement& p : placements)
+	{
+		if (const GltfModel* model = m_gltf->load(p.file)) {
+			m_gltf_props.push_back({ model,
+			                         Matrix4x4::translate({ p.x, 0.0f, p.z }) * Matrix4x4::rotateY(p.yaw) * GltfLibrary::fit(*model, p.size),
+			                         p.x, p.z, 0.5f * p.size });
+		}
+	}
+
 	// Después de los props y de saber dónde van las rocas: la vegetación los esquiva.
 	scatter_vegetation();
 
@@ -285,6 +307,9 @@ void Game::scatter_vegetation()
 	std::vector<Spot> taken;
 	for (const Prop& prop : m_props) {
 		taken.push_back({ prop.position.x, prop.position.z, 1.6f });
+	}
+	for (const GltfProp& prop : m_gltf_props) {
+		taken.push_back({ prop.x, prop.z, prop.radius });
 	}
 	for (int i = 0; i < k_rock_count; ++i) {
 		taken.push_back({ rock_position(i).x, rock_position(i).z, 1.0f });
@@ -494,6 +519,11 @@ void Game::render(luxel::Frame& frame, luxel::Size2D extent)
 		}
 	}
 
+	// glTF (GL5): cada modelo con su escena aplanada y sus materiales.
+	for (const GltfProp& prop : m_gltf_props) {
+		GltfLibrary::submit(m_r3d, *prop.model, prop.transform);
+	}
+
 	// Iria (G2). El controlador da x y la altura del salto en sus unidades.
 	const float iria_x      = m_iria.x() * k_iria_scale;
 	const float iria_height = m_iria.height() * k_iria_scale;
@@ -530,7 +560,8 @@ void Game::render(luxel::Frame& frame, luxel::Size2D extent)
 		"Iria 2.5D (M5c)   A/D o flechas: correr   W/S: fondo / delante   espacio: saltar",
 		std::format("Iria: {}  x = {:.1f}  z = {:.1f}  mirando a la {}", to_string(m_iria.state_label()),
 		            m_iria.x() * k_iria_scale, m_iria_z, m_iria.facing_left() ? "izquierda" : "derecha"),
-		std::format("Renderer3D: {} objetos, {} draws, {} pipelines", m_r3d.last_object_count(), m_r3d.last_draw_count(), m_r3d.last_pipeline_bind_count()),
+		std::format("Renderer3D: {} objetos, {} draws, {} pipelines   glTF: {} modelos", m_r3d.last_object_count(),
+		            m_r3d.last_draw_count(), m_r3d.last_pipeline_bind_count(), m_gltf_props.size()),
 	};
 	constexpr float k_size = 22.0f;
 	float y = 12.0f;

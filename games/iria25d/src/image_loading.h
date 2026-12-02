@@ -2,7 +2,9 @@
 
 #include <luxel/device.h>
 #include <luxel/texture.h>
+#include <cstddef>
 #include <cstdint>
+#include <span>
 #include <string>
 
 // Carga de imágenes del juego. El núcleo de luxel no lee ficheros ni sabe de
@@ -17,3 +19,9 @@
 // (Admite también JPG y los demás formatos de stb_image.)
 [[nodiscard]] luxel::Ref<luxel::Texture> load_png_texture(luxel::Device& device, const std::string& file_name,
                                                          uint32_t mip_levels = 1);
+
+// Lo mismo, pero con el fichero ya leído: los bytes de un PNG/JPG (las imágenes
+// de un glTF, que pueden venir dentro del .glb). "name" solo es para el aviso
+// si no se puede decodificar.
+[[nodiscard]] luxel::Ref<luxel::Texture> load_texture_from_memory(luxel::Device& device, std::span<const std::byte> encoded,
+                                                                 const std::string& name, uint32_t mip_levels = 1);

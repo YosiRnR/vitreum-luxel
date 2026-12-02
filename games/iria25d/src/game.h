@@ -7,6 +7,7 @@
 #include <luxel/renderer3d.h>
 #include "iria_controller.h"
 #include "keyboard_state.h"
+#include "gltf_library.h"
 #include "nature.h"
 #include "obj_model.h"
 #include <memory>
@@ -91,6 +92,17 @@ private:
 		float yaw;   // giro alrededor de Y (radianes)
 	};
 	std::vector<Prop> m_props;
+
+	// Modelos glTF (hito GL, GL5): los de prueba de Khronos, delante de la
+	// cámara del principio. "transform" ya incluye GltfLibrary::fit.
+	std::unique_ptr<GltfLibrary> m_gltf;
+	struct GltfProp
+	{
+		const GltfModel* model;
+		luxel::math::Matrix4x4 transform;
+		float x, z, radius;   // el sitio que ocupa en el suelo (la vegetación lo esquiva)
+	};
+	std::vector<GltfProp> m_gltf_props;
 
 	luxel::Ref<luxel::Texture> m_depth;
 	luxel::Size2D m_depth_size{};

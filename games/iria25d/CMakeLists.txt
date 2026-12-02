@@ -25,6 +25,8 @@ add_executable(iria25d
     src/parallax.cpp
     src/nature.h
     src/nature.cpp
+    src/gltf_library.h
+    src/gltf_library.cpp
     # Prestadas de test_1 (ver arriba):
     "${TEST_1_SRC}/keyboard_state.h"
     "${TEST_1_SRC}/iria_controller.h"

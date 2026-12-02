@@ -233,3 +233,48 @@ jerarquía, las tres formas de elegir escena, matriz raíz, cuaternión casi uni
 cadena de 100.000 nodos); 17 errores (16); 18 Khronos (Box: la matriz de su nodo
 raíz es `rotateX(-90°)` y el cubo colocado sigue con volumen 1; Duck, OrientationTest,
 AlphaBlendModeTest y BoxTextured sin espejos, determinante > 0).
+
+## GL5 en detalle (hito GL completo)
+
+En `games/iria25d` (escrito por el asistente): `src/gltf_library.*` (`GltfLibrary`,
+como `NatureLibrary` de M5c) y `load_texture_from_memory` en `src/image_loading.*`.
+
+- `GltfLibrary::load("gltf/Duck/Duck.glb")` (relativa a `tests/assets`, cacheada por
+  ruta; no lanza: si falla, aviso por consola y `nullptr`) lee el fichero, da a
+  `load_gltf` un `LoadExternal` que lee `carpeta del .gltf / uri` (ruta construida
+  desde `u8string`: las URI son UTF-8) e imprime los `warnings`.
+- **Samplers**: uno de luxel por cada uno del fichero; lo que no dice, lineal
+  trilineal con anisotropía x8 (también el de las texturas sin sampler).
+  `MirroredRepeat` -> `Repeat` con aviso (luxel no lo tiene).
+- **Texturas**: solo las que usa algún material, una vez cada una; la imagen, de
+  sus bytes (`.glb` o `data:`) o leyendo su `uri`, con `stbi_load_from_memory`, en
+  `R8G8B8A8_SRGB` (el color base de glTF va en sRGB) y con mipmaps salvo que el
+  `minFilter` diga que no.
+- **Materiales**: `Lit`, `srgb_base_color`, la textura y el sampler, `alpha_cutoff`
+  con `MASK` (recortado a [0, 1], lo que admite `Renderer3D`) y `two_sided` con
+  `doubleSided`. Primitiva sin material = `MaterialHandle{}` (blanco con luz, que es
+  también el material por defecto de glTF).
+- **Colocación**: `instances(gltf)` se guarda al cargar; `GltfModel::min/max` es la
+  caja de la escena YA colocada por sus nodos, y `GltfLibrary::fit(modelo, tamaño)`
+  centra en X/Z, apoya en y = 0 y escala el lado más largo (como `fit_model` con los
+  OBJ). `submit(renderer, modelo, matriz)` envía cada primitiva con
+  `matriz * world`.
+
+En el juego, al fondo del camino y a la vista desde el principio: el pato (textura
+dentro del `.glb`), BoxTextured en `.gltf` (`.bin` y PNG aparte, matriz del nodo
+raíz), OrientationTest (13 nodos con giros) y AlphaBlendModeTest (recorte por alfa).
+La vegetación los esquiva. Comprobado con capturas: el logo de la caja sale derecho
+(sol arriba a la izquierda: la V sin voltear es correcta), en OrientationTest la
+cara +X es la roja, la +Y la verde y la +Z la azul, y los paneles de recorte de
+AlphaBlendModeTest se llenan menos cuanto mayor es el corte; sin avisos de
+validación; el único aviso de glTF es el del panel `BLEND`.
+
+## Pendiente
+
+- Transparencia (`BLEND`) en `Renderer3D`; `MirroredRepeat` en el sampler de luxel.
+- `TEXCOORD_1`, `COLOR_0`, `KHR_texture_transform`, mapas de normales y el resto del
+  PBR; tiras y abanicos (`mode` 5 y 6); accessors `sparse`.
+- Animaciones y pieles (no hay esqueletos en el motor).
+- Draco y meshopt (los admite el editor de niveles con three.js; aquí son error).
+- G4: los niveles de `tools/level_editor` con `.gltf`/`.glb` usan esta biblioteca
+  (el editor coloca el modelo con su origen tal cual, sin `fit`).
