@@ -6,7 +6,7 @@ find_package(Vulkan REQUIRED)
 
 add_executable(test_free
     src/test_free.cpp
-)
+  )
 
 target_include_directories(test_free
     PRIVATE
