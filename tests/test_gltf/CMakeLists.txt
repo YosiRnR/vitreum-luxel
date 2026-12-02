@@ -13,11 +13,14 @@ add_executable(test_gltf
     "$<TARGET_PROPERTY:luxel_3d,SOURCE_DIR>/src/gltf_document.cpp"
     "$<TARGET_PROPERTY:luxel_3d,SOURCE_DIR>/src/gltf_accessor.cpp"
     "$<TARGET_PROPERTY:luxel_3d,SOURCE_DIR>/src/gltf_element.cpp"
+    "$<TARGET_PROPERTY:luxel_3d,SOURCE_DIR>/src/gltf_json.cpp"
+    "$<TARGET_PROPERTY:luxel_3d,SOURCE_DIR>/src/gltf_mesh.cpp"
 )
 
 target_include_directories(test_gltf PRIVATE
     "$<TARGET_PROPERTY:luxel_3d,SOURCE_DIR>/include"   # luxel/gltf.h
     "$<TARGET_PROPERTY:luxel_3d,SOURCE_DIR>/src"       # gltf_document.h (caja blanca)
+    "$<TARGET_PROPERTY:luxel,SOURCE_DIR>/include"      # lo que incluye luxel/mesh.h (device.h, buffer.h...)
 )
 
 target_link_libraries(test_gltf PRIVATE luxel_json)

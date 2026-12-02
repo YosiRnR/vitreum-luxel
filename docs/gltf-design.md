@@ -93,6 +93,7 @@ Ficheros (`luxel_3d/src/`):
 | `gltf_document.cpp` | `read_gltf_document`: JSON, `asset`, `extensionsRequired`, `buffers`, `bufferViews`, `accessors` |
 | `gltf_accessor.cpp` | `read_accessor_floats`, `read_accessor_indices` |
 | `gltf_element.cpp` | `read_element` (escrita por el usuario): un elemento con `byteStride` y `normalized` |
+| `gltf_json.h/.cpp` | ayudantes para leer el JSON (`optional_index`, `optional_string`...): lanzan si la clave está pero es de otro tipo |
 
 Reglas de validación (de la especificación):
 
@@ -122,3 +123,33 @@ Reglas de validación (de la especificación):
 - Lectura como índices (`read_accessor_indices`): SCALAR, u8/u16/u32, sin
   `normalized`; se lee el entero directamente (un `float` no representa todos
   los `uint32`).
+
+## GL2 en detalle
+
+API pública en `luxel/gltf.h`: `gltf::Primitive { MeshData mesh; optional<uint32_t>
+material; }`, `gltf::Mesh { name, primitives }`, `gltf::Model { meshes }` (crecerá en
+GL3 y GL4) y `gltf::load_gltf(bytes, load)`. Por dentro, `luxel_3d/src/gltf_mesh.cpp`
+(`detail::read_meshes`, `detail::make_flat_shaded`). Escrito por el asistente.
+
+- `mode` (4 por defecto) distinto de 4 = error. Tiras y abanicos (5, 6) se podrían
+  convertir; puntos y líneas no son para `Renderer3D`.
+- `attributes` obligatorio, `POSITION` obligatorio (VEC3 float). `NORMAL`: VEC3
+  float. `TEXCOORD_0`: VEC2 float, o u8/u16 normalizados. Otro formato = fichero
+  roto (error). Todos con el mismo `count` que `POSITION`.
+- `indices`: SCALAR u8/u16/u32, múltiplo de 3 y cada uno < número de vértices. Sin
+  `indices`: 0, 1, 2... y el número de vértices tiene que ser múltiplo de 3.
+- `material`: índice válido en `materials` (se comprueba ya con el tamaño del array,
+  aunque los materiales se leen en GL3). Sin él, `nullopt` = el material por defecto.
+- Una `mesh` sin `primitives` (o con el array vacío) es un error; `name` opcional.
+- Normales: si vienen, tal cual (la especificación las exige de longitud 1 y el PS
+  normaliza igual). Si no, `make_flat_shaded`: separa los vértices por triángulo
+  (3 por triángulo, índices 0, 1, 2...) y pone a cada uno la normal de su plano,
+  calculada en `double`; sin área, (0, 1, 0).
+- UV sin voltear. Posiciones en el espacio de la malla (sin la matriz de su nodo).
+
+Pruebas (`tests/test_gltf`): 8 primitivas a mano (atributos, índices u8/u16/u32 o
+ninguno, sin UV, material y nombre); 9 normales planas (cuadrado compartido -> 6
+vértices +Z, triángulo al revés -> -Z, sin área -> (0, 1, 0), diminuto sin perder
+longitud, y por `load_gltf`); 10 errores (19); 11 Khronos: las 5 versiones de Box y
+BoxTextured con 24 vértices, 36 índices y volumen con signo 1 (miran hacia fuera),
+Duck, OrientationTest y AlphaBlendModeTest con normales de longitud 1.

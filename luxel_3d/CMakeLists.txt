@@ -30,6 +30,9 @@ add_library(luxel_3d STATIC
     "src/gltf_document.cpp"
     "src/gltf_accessor.cpp"
     "src/gltf_element.cpp"
+    "src/gltf_json.h"
+    "src/gltf_json.cpp"
+    "src/gltf_mesh.cpp"
 )
 
 # Shaders de Renderer3D, incrustados como cabeceras privadas (mesh_vs_spv.h,

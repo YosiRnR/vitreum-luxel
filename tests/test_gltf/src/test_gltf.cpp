@@ -6,6 +6,9 @@
 //   4 documento a mano (.gltf y .glb) y lectura de accessors
 //   5 errores del documento    6 buffers externos por callback
 //   7 modelos de Khronos en tests/assets/gltf (si están)
+// GL2 (mallas):
+//   8 primitivas a mano (atributos, índices u8/u16/u32 o ninguno, material)
+//   9 normales planas      10 errores de las mallas      11 mallas de Khronos
 
 #include "gltf_document.h"
 #include <luxel/json/json.h>
@@ -611,6 +614,270 @@ static void test_khronos_models()
 	}
 }
 
+// ----------------------------------------------------------------------------
+// GL2: mallas
+// ----------------------------------------------------------------------------
+
+// Monta un .gltf de prueba: cada add() mete unos valores en el buffer
+// (alineados a 4) con su bufferView y su accessor, y devuelve el número del
+// accessor. El buffer va en "b.bin" (por el callback, sin depender del base64).
+struct DocBuilder
+{
+	std::vector<std::byte> bin;
+	std::string views;
+	std::string accessors;
+	uint32_t count = 0;
+
+	template <typename T>
+	uint32_t add(const std::vector<T>& values, int component_type, const char* type, size_t elements, bool normalized = false)
+	{
+		while (bin.size() % 4 != 0) { bin.push_back(std::byte{ 0 }); }
+		const size_t offset = bin.size();
+		for (const T& v : values) { put(bin, v); }
+		const std::string separator = count == 0 ? "" : ",";
+		views += separator + R"({"buffer":0,"byteOffset":)" + std::to_string(offset) + R"(,"byteLength":)" +
+			std::to_string(bin.size() - offset) + "}";
+		accessors += separator + R"({"bufferView":)" + std::to_string(count) + R"(,"componentType":)" +
+			std::to_string(component_type) + R"(,"count":)" + std::to_string(elements) + R"(,"type":")" + type + "\"" +
+			(normalized ? R"(,"normalized":true)" : "") + "}";
+		return count++;
+	}
+
+	std::string json(const std::string& meshes, const std::string& extra) const
+	{
+		return R"({"asset":{"version":"2.0"},"buffers":[{"byteLength":)" + std::to_string(bin.size()) +
+			R"(,"uri":"b.bin"}],"bufferViews":[)" + views + R"(],"accessors":[)" + accessors + R"(],"meshes":)" + meshes +
+			(extra.empty() ? "" : "," + extra) + "}";
+	}
+
+	luxel::gltf::Model load(const std::string& meshes, const std::string& extra = "") const
+	{
+		const luxel::gltf::LoadExternal loader = [this](std::string_view) { return std::optional(bin); };
+		return luxel::gltf::load_gltf(bytes_of(json(meshes, extra)), loader);
+	}
+
+	void fails(const std::string& meshes, std::string_view where, std::string_view fragment, int line, const std::string& extra = "") const
+	{
+		expect_error([&] { (void)load(meshes, extra); }, where, fragment, line);
+	}
+};
+
+static std::string num(uint32_t n) { return std::to_string(n); }
+
+// El triángulo (0,0,0) (1,0,0) (0,1,0), antihorario visto desde +Z.
+static const std::vector<float> k_triangle = { 0, 0, 0, 1, 0, 0, 0, 1, 0 };
+
+// 8) Primitivas hechas a mano: atributos, los tres tipos de índice, sin
+//    índices, sin UV, material y nombre.
+static void test_primitives()
+{
+	DocBuilder b;
+	const uint32_t pos = b.add(k_triangle, 5126, "VEC3", 3);
+	const uint32_t nrm = b.add(std::vector<float>{ 0, 0, 1, 0, 0, 1, 0, 0, 1 }, 5126, "VEC3", 3);
+	const uint32_t uv16 = b.add(std::vector<uint16_t>{ 0, 0, 65535, 0, 0, 65535 }, 5123, "VEC2", 3, true);
+	const uint32_t i8 = b.add(std::vector<uint8_t>{ 0, 1, 2 }, 5121, "SCALAR", 3);
+	const uint32_t i16 = b.add(std::vector<uint16_t>{ 0, 1, 2 }, 5123, "SCALAR", 3);
+	const uint32_t i32 = b.add(std::vector<uint32_t>{ 0, 1, 2 }, 5125, "SCALAR", 3);
+	const uint32_t pos6 = b.add(std::vector<float>{ 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 1, 0, 1, 0, 1, 1 }, 5126, "VEC3", 6);
+	const uint32_t nrm6 = b.add(std::vector<float>(18, 0.0f), 5126, "VEC3", 6);
+
+	const std::string attributes = R"({"POSITION":)" + num(pos) + R"(,"NORMAL":)" + num(nrm) + R"(,"TEXCOORD_0":)" + num(uv16) + "}";
+	const luxel::gltf::Model model = b.load(std::string("[") +
+		R"({"name":"Tri","primitives":[)" +
+		R"({"attributes":)" + attributes + R"(,"indices":)" + num(i8) + R"(,"material":0},)" +
+		R"({"attributes":)" + attributes + R"(,"indices":)" + num(i16) + R"(,"mode":4},)" +
+		R"({"attributes":)" + attributes + R"(,"indices":)" + num(i32) + "}]}," +
+		R"({"primitives":[{"attributes":{"POSITION":)" + num(pos6) + R"(,"NORMAL":)" + num(nrm6) + "}}]}]",
+		R"("materials":[{}])");
+
+	CHECK(model.meshes.size() == 2);
+	if (model.meshes.size() != 2) { return; }
+	const luxel::gltf::Mesh& tri = model.meshes[0];
+	CHECK(tri.name == "Tri" && model.meshes[1].name.empty());
+	CHECK(tri.primitives.size() == 3);
+	if (tri.primitives.size() != 3) { return; }
+
+	const luxel::MeshData& mesh = tri.primitives[0].mesh;
+	CHECK(mesh.vertices.size() == 3);
+	CHECK((mesh.indices == std::vector<uint32_t>{ 0, 1, 2 }));
+	CHECK(mesh.vertices[1].position[0] == 1.0f && mesh.vertices[2].position[1] == 1.0f);
+	CHECK(mesh.vertices[0].normal[2] == 1.0f);
+	// La UV tal cual (sin voltear la V): (1, 0) y (0, 1).
+	CHECK(mesh.vertices[1].uv[0] == 1.0f && mesh.vertices[1].uv[1] == 0.0f);
+	CHECK(mesh.vertices[2].uv[0] == 0.0f && mesh.vertices[2].uv[1] == 1.0f);
+	CHECK(tri.primitives[0].material == 0u);
+	CHECK(!tri.primitives[1].material.has_value());
+	CHECK(tri.primitives[1].mesh.indices == mesh.indices && tri.primitives[2].mesh.indices == mesh.indices);
+
+	// Sin índices: de 3 en 3. Sin TEXCOORD_0: UV (0, 0).
+	const luxel::MeshData& six = model.meshes[1].primitives[0].mesh;
+	CHECK((six.indices == std::vector<uint32_t>{ 0, 1, 2, 3, 4, 5 }));
+	CHECK(six.vertices.size() == 6 && six.vertices[4].uv[0] == 0.0f && six.vertices[4].uv[1] == 0.0f);
+
+	// Un fichero sin meshes da un modelo vacío.
+	const luxel::gltf::Model empty = luxel::gltf::load_gltf(bytes_of(R"({"asset":{"version":"2.0"}})"), nullptr);
+	CHECK(empty.meshes.empty());
+}
+
+// 9) Normales planas.
+static void test_flat_normals()
+{
+	using luxel::detail::make_flat_shaded;
+	auto vertex = [](float x, float y, float z, float u, float v) {
+		return luxel::Vertex3D{ { x, y, z }, { 0, 0, 0 }, { u, v } };
+	};
+
+	// Un cuadrado en XY (antihorario visto desde +Z) con 4 vértices
+	// compartidos -> 6 vértices, todos con normal +Z.
+	luxel::MeshData quad;
+	quad.vertices = { vertex(0, 0, 0, 0, 1), vertex(1, 0, 0, 1, 1), vertex(1, 1, 0, 1, 0), vertex(0, 1, 0, 0, 0) };
+	quad.indices = { 0, 1, 2, 0, 2, 3 };
+	const luxel::MeshData flat = make_flat_shaded(quad);
+	CHECK(flat.vertices.size() == 6);
+	CHECK((flat.indices == std::vector<uint32_t>{ 0, 1, 2, 3, 4, 5 }));
+	bool same_corners = true, plus_z = true;
+	for (size_t i = 0; i < 6; ++i)
+	{
+		const luxel::Vertex3D& original = quad.vertices[quad.indices[i]];
+		const luxel::Vertex3D& copy = flat.vertices[i];
+		for (int k = 0; k < 3; ++k) { if (copy.position[k] != original.position[k]) { same_corners = false; } }
+		for (int k = 0; k < 2; ++k) { if (copy.uv[k] != original.uv[k]) { same_corners = false; } }
+		if (copy.normal[0] != 0.0f || copy.normal[1] != 0.0f || copy.normal[2] != 1.0f) { plus_z = false; }
+	}
+	CHECK(same_corners);
+	CHECK(plus_z);
+
+	// El mismo triángulo al revés (horario visto desde +Z) mira a -Z; uno
+	// sin área da (0, 1, 0), sin NaN; uno diminuto sigue dando longitud 1.
+	luxel::MeshData mixed;
+	mixed.vertices = { vertex(0, 0, 0, 0, 0), vertex(1, 0, 0, 0, 0), vertex(0, 1, 0, 0, 0), vertex(2, 0, 0, 0, 0),
+		vertex(0, 0, 0, 0, 0), vertex(1e-6f, 0, 0, 0, 0), vertex(0, 0, 1e-6f, 0, 0) };
+	mixed.indices = { 0, 2, 1, 0, 1, 3, 4, 6, 5 };
+	const luxel::MeshData m = make_flat_shaded(mixed);
+	CHECK(m.vertices.size() == 9);
+	CHECK(m.vertices[0].normal[2] == -1.0f);
+	CHECK(m.vertices[3].normal[0] == 0.0f && m.vertices[3].normal[1] == 1.0f && m.vertices[3].normal[2] == 0.0f);
+	// (0,0,1e-6) x (1e-6,0,0) = (0, 1e-12, 0) -> (0, 1, 0) por cálculo, no por repuesto.
+	CHECK(near(m.vertices[6].normal[1], 1.0) && m.vertices[6].normal[0] == 0.0f);
+
+	// Por load_gltf: una primitiva sin NORMAL sale con las normales planas.
+	DocBuilder b;
+	const uint32_t pos = b.add(std::vector<float>{ 0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0 }, 5126, "VEC3", 4);
+	const uint32_t idx = b.add(std::vector<uint16_t>{ 0, 1, 2, 0, 2, 3 }, 5123, "SCALAR", 6);
+	const luxel::gltf::Model model = b.load(R"([{"primitives":[{"attributes":{"POSITION":)" + num(pos) +
+		R"(},"indices":)" + num(idx) + "}]}]");
+	const luxel::MeshData& loaded = model.meshes.at(0).primitives.at(0).mesh;
+	CHECK(loaded.vertices.size() == 6 && loaded.vertices[5].normal[2] == 1.0f);
+}
+
+// 10) Errores de las mallas.
+static void test_mesh_errors()
+{
+	DocBuilder b;
+	const uint32_t pos = b.add(k_triangle, 5126, "VEC3", 3);
+	const uint32_t vec2 = b.add(std::vector<float>{ 0, 0, 1, 0, 0, 1 }, 5126, "VEC2", 3);
+	const uint32_t pos_u16 = b.add(std::vector<uint16_t>{ 0, 0, 0, 1, 0, 0, 0, 1, 0 }, 5123, "VEC3", 3, true);
+	const uint32_t nrm2 = b.add(std::vector<float>{ 0, 0, 1, 0, 0, 1 }, 5126, "VEC3", 2);
+	const uint32_t uv_u8 = b.add(std::vector<uint8_t>{ 0, 0, 1, 0, 0, 1 }, 5121, "VEC2", 3);
+	const uint32_t idx_out = b.add(std::vector<uint16_t>{ 0, 1, 3 }, 5123, "SCALAR", 3);
+	const uint32_t idx_four = b.add(std::vector<uint16_t>{ 0, 1, 2, 0 }, 5123, "SCALAR", 4);
+	const uint32_t idx_float = b.add(std::vector<float>{ 0, 1, 2 }, 5126, "SCALAR", 3);
+	const uint32_t pos4 = b.add(std::vector<float>(12, 0.0f), 5126, "VEC3", 4);
+
+	auto prim = [](const std::string& body) { return R"([{"primitives":[{)" + body + "}]}]"; };
+	const std::string P = R"("attributes":{"POSITION":)" + num(pos) + "}";
+	const std::string W = "meshes[0].primitives[0]";
+
+	b.fails(prim(P + R"(,"mode":1)"), W, "mode 1", __LINE__);
+	b.fails(prim(R"("indices":0)"), W, "attributes", __LINE__);
+	b.fails(prim(R"("attributes":{"NORMAL":)" + num(pos) + "}"), W + ".attributes", "POSITION", __LINE__);
+	b.fails(prim(R"("attributes":{"POSITION":)" + num(vec2) + "}"), W + ".attributes.POSITION", "VEC3", __LINE__);
+	b.fails(prim(R"("attributes":{"POSITION":)" + num(pos_u16) + "}"), W + ".attributes.POSITION", "float", __LINE__);
+	b.fails(prim(R"("attributes":{"POSITION":)" + num(pos) + R"(,"NORMAL":)" + num(nrm2) + "}"), W + ".attributes.NORMAL", "2 elementos", __LINE__);
+	b.fails(prim(R"("attributes":{"POSITION":)" + num(pos) + R"(,"TEXCOORD_0":)" + num(pos) + "}"), W + ".attributes.TEXCOORD_0", "VEC2", __LINE__);
+	b.fails(prim(R"("attributes":{"POSITION":)" + num(pos) + R"(,"TEXCOORD_0":)" + num(uv_u8) + "}"), W + ".attributes.TEXCOORD_0", "normalizados", __LINE__);
+	b.fails(prim(R"("attributes":{"POSITION":99})"), W + ".attributes", "no existe", __LINE__);
+	b.fails(prim(P + R"(,"indices":)" + num(idx_out)), W + ".indices", "\xC3\xADndice 3", __LINE__);
+	b.fails(prim(P + R"(,"indices":)" + num(idx_four)), W + ".indices", "m\xC3\xBAltiplo de 3", __LINE__);
+	b.fails(prim(P + R"(,"indices":)" + num(idx_float)), W + ".indices", "SCALAR", __LINE__);
+	b.fails(prim(R"("attributes":{"POSITION":)" + num(pos4) + "}"), W, "4 v\xC3\xA9rtices", __LINE__);
+	b.fails(prim(P + R"(,"material":1)"), W, "material", __LINE__, R"("materials":[{}])");
+	b.fails(prim(P + R"(,"material":0)"), W, "material", __LINE__);
+	b.fails(R"([{"primitives":[]}])", "meshes[0]", "primitives", __LINE__);
+	b.fails(R"([{"name":"x"}])", "meshes[0]", "primitives", __LINE__);
+	b.fails(R"({})", "meshes", "array", __LINE__);
+	b.fails(R"([7])", "meshes[0]", "objeto", __LINE__);
+}
+
+// 11) Mallas de los modelos de Khronos.
+
+// Volumen con signo (suma de a . (b x c) / 6): positivo si todos los
+// triángulos miran hacia fuera (y solo es el de la figura si está cerrada).
+static double signed_volume(const luxel::MeshData& mesh)
+{
+	double volume = 0;
+	for (size_t t = 0; t + 2 < mesh.indices.size(); t += 3)
+	{
+		const float* a = mesh.vertices[mesh.indices[t]].position;
+		const float* b = mesh.vertices[mesh.indices[t + 1]].position;
+		const float* c = mesh.vertices[mesh.indices[t + 2]].position;
+		volume += (double(a[0]) * (double(b[1]) * c[2] - double(b[2]) * c[1])
+			- double(a[1]) * (double(b[0]) * c[2] - double(b[2]) * c[0])
+			+ double(a[2]) * (double(b[0]) * c[1] - double(b[1]) * c[0])) / 6.0;
+	}
+	return volume;
+}
+
+static std::optional<luxel::gltf::Model> load_asset_model(const char* relative)
+{
+	const std::filesystem::path path = std::filesystem::path(LUXEL_TEST_ASSETS_DIR) / "gltf" / relative;
+	const std::optional<std::vector<std::byte>> file = read_file(path);
+	if (!file) { std::cout << "  (no esta " << relative << ": se salta)\n"; return std::nullopt; }
+	const luxel::gltf::LoadExternal load = [&](std::string_view uri) { return read_file(path.parent_path() / std::string(uri)); };
+	return luxel::gltf::load_gltf(*file, load);
+}
+
+static void test_khronos_meshes()
+{
+	for (const char* box : { "Box/Box.gltf", "Box/Box.glb", "BoxEmbedded/Box.gltf", "BoxTextured/BoxTextured.gltf", "BoxTextured/BoxTextured.glb" })
+	{
+		const std::optional<luxel::gltf::Model> model = load_asset_model(box);
+		if (!model) { continue; }
+		CHECK(model->meshes.size() == 1 && model->meshes[0].primitives.size() == 1);
+		if (model->meshes.empty() || model->meshes[0].primitives.empty()) { continue; }
+		const luxel::gltf::Primitive& primitive = model->meshes[0].primitives[0];
+		CHECK(primitive.mesh.vertices.size() == 24 && primitive.mesh.indices.size() == 36);
+		CHECK(primitive.material == 0u);
+		// Cubo de lado 1: volumen 1, positivo (antihorario visto desde fuera).
+		const double volume = signed_volume(primitive.mesh);
+		if (!near(volume, 1.0, 1e-5)) { std::cout << "  " << box << ": volumen " << volume << "\n"; }
+		CHECK(near(volume, 1.0, 1e-5));
+	}
+
+	for (const char* other : { "Duck/Duck.gltf", "Duck/Duck.glb", "OrientationTest/OrientationTest.glb", "AlphaBlendModeTest/AlphaBlendModeTest.glb" })
+	{
+		const std::optional<luxel::gltf::Model> model = load_asset_model(other);
+		if (!model) { continue; }
+		size_t primitives = 0, vertices = 0, triangles = 0;
+		bool unit_normals = true;
+		for (const luxel::gltf::Mesh& mesh : model->meshes) {
+			for (const luxel::gltf::Primitive& p : mesh.primitives) {
+				++primitives;
+				vertices += p.mesh.vertices.size();
+				triangles += p.mesh.indices.size() / 3;
+				for (const luxel::Vertex3D& v : p.mesh.vertices) {
+					const double length = std::sqrt(double(v.normal[0]) * v.normal[0] + double(v.normal[1]) * v.normal[1] + double(v.normal[2]) * v.normal[2]);
+					if (!near(length, 1.0, 1e-3)) { unit_normals = false; }
+				}
+			}
+		}
+		std::cout << "  " << other << ": " << model->meshes.size() << " mallas, " << primitives << " primitivas, "
+			<< vertices << " vertices, " << triangles << " triangulos\n";
+		CHECK(primitives > 0);
+		CHECK(unit_normals);
+	}
+}
+
 int main()
 {
 	std::cout << std::unitbuf;
@@ -621,6 +888,10 @@ int main()
 	run("[5] errores del documento", test_document_errors);
 	run("[6] buffers externos", test_external_buffers);
 	run("[7] modelos de Khronos", test_khronos_models);
+	run("[8] primitivas", test_primitives);
+	run("[9] normales planas", test_flat_normals);
+	run("[10] errores de las mallas", test_mesh_errors);
+	run("[11] mallas de Khronos", test_khronos_meshes);
 
 	if (g_failures == 0) {
 		std::cout << "TODO OK\n";

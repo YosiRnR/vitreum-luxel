@@ -137,4 +137,19 @@ namespace luxel::detail
 	// El accessor como índices: tiene que ser SCALAR, u8/u16/u32 y sin
 	// "normalized". Se leen los enteros directamente.
 	[[nodiscard]] std::vector<uint32_t> read_accessor_indices(const GltfDocument& doc, uint32_t accessor, std::string_view where);
+
+	// ------------------------------------------------------------------
+	// Mallas (GL2, gltf_mesh.cpp)
+	// ------------------------------------------------------------------
+
+	// Normales planas para una malla que no las trae: cada triángulo pasa a
+	// tener sus 3 vértices propios (copias de los suyos, misma posición y
+	// UV) con la normal de su plano, normalize((b - a) x (c - a)); los
+	// índices quedan 0, 1, 2, 3... (3 por triángulo) y el orden de las
+	// esquinas no cambia. Un triángulo sin área da (0, 1, 0), como en OBJ.
+	// Precondición: índices válidos y en múltiplos de 3.
+	[[nodiscard]] MeshData make_flat_shaded(const MeshData& mesh);
+
+	// Todas las "meshes" del fichero, validadas (reglas en docs/gltf-design.md).
+	[[nodiscard]] std::vector<gltf::Mesh> read_meshes(const GltfDocument& doc);
 }
