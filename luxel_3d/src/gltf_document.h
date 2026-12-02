@@ -152,4 +152,14 @@ namespace luxel::detail
 
 	// Todas las "meshes" del fichero, validadas (reglas en docs/gltf-design.md).
 	[[nodiscard]] std::vector<gltf::Mesh> read_meshes(const GltfDocument& doc);
+
+	// ------------------------------------------------------------------
+	// Materiales, texturas, imágenes y samplers (GL3, gltf_material.cpp)
+	// ------------------------------------------------------------------
+	// Lo que se lee pero no se dibujará como dice el fichero se apunta en
+	// "warnings" (no lanza).
+	[[nodiscard]] std::vector<gltf::Material> read_materials(const GltfDocument& doc, std::vector<std::string>& warnings);
+	[[nodiscard]] std::vector<gltf::Texture> read_textures(const GltfDocument& doc, std::vector<std::string>& warnings);
+	[[nodiscard]] std::vector<gltf::Image> read_images(const GltfDocument& doc);
+	[[nodiscard]] std::vector<gltf::Sampler> read_samplers(const GltfDocument& doc);
 }

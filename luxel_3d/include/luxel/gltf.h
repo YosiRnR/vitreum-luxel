@@ -1,6 +1,7 @@
 #pragma once
 
 #include <luxel/mesh.h>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -53,11 +54,91 @@ namespace luxel::gltf
 		std::vector<Primitive> primitives;
 	};
 
-	// Lo que se ha leído del fichero. Crecerá con los sub-hitos (GL3:
-	// materiales, texturas e imágenes; GL4: nodos y escena).
+	// ------------------------------------------------------------------
+	// Materiales, texturas, imágenes y samplers (GL3)
+	// ------------------------------------------------------------------
+	//
+	// Solo lo que encaja con Renderer3D (MaterialDescriptor): color base,
+	// textura base, recorte por alfa y dos caras. Lo demás del PBR de glTF
+	// (metálico, rugosidad, normal map, oclusión, emisivo) se ignora.
+	// Convertirlo a un material del renderer es cosa de la aplicación, que es
+	// la que crea las texturas (el núcleo no decodifica PNG).
+
+	enum class AlphaMode
+	{
+		Opaque,   // "OPAQUE" (por defecto): el alfa se ignora
+		Mask,     // "MASK": recortado por alpha_cutoff (-> MaterialDescriptor::alpha_cutoff)
+		Blend,    // "BLEND": transparencia. Renderer3D aún no la tiene: se avisa en Model::warnings
+	};
+
+	struct Material
+	{
+		std::string name;
+		// baseColorFactor tal cual: en LINEAL (glTF lo define así), RGBA.
+		// MaterialDescriptor::base_color es sRGB: usar srgb_base_color().
+		std::array<float, 4> base_color{ 1.0f, 1.0f, 1.0f, 1.0f };
+		// baseColorTexture: número en Model::textures (su imagen va en sRGB).
+		// Si el fichero la ponía con otro juego de UV (texCoord != 0), aquí
+		// no está y hay un aviso: solo se lee TEXCOORD_0.
+		std::optional<uint32_t> base_texture;
+		AlphaMode alpha_mode{ AlphaMode::Opaque };
+		float alpha_cutoff{ 0.5f };   // solo cuenta con Mask (0,5 es el valor por defecto de glTF)
+		bool double_sided{ false };   // -> MaterialDescriptor::two_sided
+	};
+
+	// El color base pasado a sRGB para MaterialDescriptor::base_color (el
+	// alfa no cambia). Es la inversa EXACTA de la conversión que hace
+	// Renderer3D (pow(c, 2,2), no la curva sRGB por tramos): así el renderer
+	// recupera el mismo color lineal que trae el fichero.
+	[[nodiscard]] std::array<float, 4> srgb_base_color(const Material& material);
+
+	struct Texture
+	{
+		std::optional<uint32_t> image;     // "source": número en Model::images (puede faltar)
+		std::optional<uint32_t> sampler;   // número en Model::samplers; sin él, repetir y filtrar como quiera la aplicación
+	};
+
+	// Una imagen SIN decodificar (el núcleo no sabe de PNG ni de JPEG). Una
+	// de dos:
+	//   - uri no vacía: es un fichero aparte, relativo al .gltf (ya sin %XX);
+	//     la aplicación lo lee y lo decodifica;
+	//   - si no, "data" tiene los bytes del fichero de imagen (venía en un
+	//     bufferView, típico del .glb, o en una URI data:).
+	struct Image
+	{
+		std::string name;
+		std::string uri;
+		std::string mime_type;          // "image/png", "image/jpeg"... ("" si el fichero no lo dice)
+		std::vector<std::byte> data;
+	};
+
+	enum class Filter { Nearest, Linear };
+	enum class MipFilter { None, Nearest, Linear };   // None = sin mipmaps (minFilter NEAREST o LINEAR)
+	enum class Wrap { Repeat, ClampToEdge, MirroredRepeat };
+
+	// Los filtros pueden no venir: entonces decide la aplicación (nullopt).
+	struct Sampler
+	{
+		std::optional<Filter> mag_filter;
+		std::optional<Filter> min_filter;
+		std::optional<MipFilter> mip_filter;   // viene con minFilter
+		Wrap wrap_s{ Wrap::Repeat };            // U
+		Wrap wrap_t{ Wrap::Repeat };            // V
+	};
+
+	// Lo que se ha leído del fichero. Crecerá con los sub-hitos (GL4: nodos
+	// y escena).
 	struct Model
 	{
 		std::vector<Mesh> meshes;
+		std::vector<Material> materials;
+		std::vector<Texture> textures;
+		std::vector<Image> images;
+		std::vector<Sampler> samplers;
+		// Lo que se ha leído pero no se dibujará como dice el fichero
+		// ("materials[1]: alphaMode BLEND se dibuja opaco"...). Para la
+		// consola de la aplicación; nunca impide cargar.
+		std::vector<std::string> warnings;
 	};
 
 	// Lee un .gltf (texto JSON) o un .glb (se distinguen por los 4 primeros

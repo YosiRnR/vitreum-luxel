@@ -153,3 +153,47 @@ vértices +Z, triángulo al revés -> -Z, sin área -> (0, 1, 0), diminuto sin p
 longitud, y por `load_gltf`); 10 errores (19); 11 Khronos: las 5 versiones de Box y
 BoxTextured con 24 vértices, 36 índices y volumen con signo 1 (miran hacia fuera),
 Duck, OrientationTest y AlphaBlendModeTest con normales de longitud 1.
+
+## GL3 en detalle
+
+API pública en `luxel/gltf.h` (escrito por el asistente): `gltf::Material` (`name`,
+`base_color` LINEAL tal cual, `base_texture` = número de textura, `alpha_mode`
+`Opaque`/`Mask`/`Blend`, `alpha_cutoff` 0,5 por defecto, `double_sided`),
+`srgb_base_color(material)`, `gltf::Texture` (`image` y `sampler`, los dos
+opcionales), `gltf::Image` (`uri` de un fichero aparte, ya sin `%XX`, o `data` con
+los bytes del PNG/JPEG si venía en un `bufferView` o en una URI `data:`;
+`mime_type`), `gltf::Sampler` (`mag_filter`, `min_filter` y `mip_filter` opcionales
+= decide la aplicación; `wrap_s`/`wrap_t` `Repeat`, `ClampToEdge` o
+`MirroredRepeat`) y `Model::warnings`. Por dentro, `src/gltf_material.cpp`;
+`load_gltf` pasó a `src/gltf_model.cpp`.
+
+- **Color**: `baseColorFactor` son 4 números en [0, 1] y glTF los define en lineal.
+  `srgb_base_color` usa `pow(c, 1 / 2,2)`, la inversa EXACTA de lo que hace
+  `Renderer3D` al revés (`pow(c, 2,2)`), no la curva sRGB por tramos: así el
+  renderer recupera el color lineal del fichero.
+- **Textura base**: `index` obligatorio y válido. Con `texCoord` distinto de 0 (solo
+  leemos `TEXCOORD_0`) la textura no se pone y se avisa. `KHR_texture_transform`
+  se ignora con aviso (si fuera obligatoria, `extensionsRequired` ya habría
+  rechazado el fichero).
+- **`alphaMode`**: `OPAQUE` (por defecto), `MASK` o `BLEND` (este con aviso: se
+  dibuja opaco); otro valor = error. `alphaCutoff` >= 0.
+- **Imágenes**: `uri` o `bufferView`, uno de los dos; con `bufferView`, `mimeType`
+  obligatorio. En una URI `data:` sin `mimeType`, se toma el de la cabecera
+  (`data:image/png;base64,...`). No se decodifican ni se comprueba la firma.
+- **Texturas** sin `source` (imagen en una extensión: KTX2, WebP): aviso.
+- **Samplers**: `minFilter` junta dos cosas (el filtro dentro de un nivel y entre
+  mipmaps): 9728/9729 = sin mipmaps, 9984-9987 = las cuatro combinaciones.
+  `luxel::SamplerDescriptor` no tiene `MirroredRepeat`: lo decidirá la aplicación
+  (GL5).
+- Lo demás del PBR (metálico, rugosidad, normal, oclusión, emisivo) se ignora sin
+  avisar: `Renderer3D` no tiene dónde ponerlo.
+
+Pruebas (`tests/test_gltf`): 12 materiales a mano (por defecto, completo, sRGB,
+avisos, texturas, las tres formas de imagen, samplers) y los seis `minFilter`; 13
+errores (20); 14 Khronos (BoxTextured y Duck con la imagen fuera en `.gltf` y dentro
+en `.glb` con firma PNG; los cortes de AlphaBlendModeTest, su aviso de `BLEND` y sus
+3 JPEG + 1 PNG; los colores de OrientationTest).
+
+Trampa vista: en `"vac\xC3\xADa"` la `a` es una cifra hexadecimal más y el escape se
+come los dos caracteres (`\xADa`, "fuera de rango"): hay que partir el literal
+(`"vac\xC3\xAD" "a"`).

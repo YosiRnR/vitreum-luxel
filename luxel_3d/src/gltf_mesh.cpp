@@ -181,14 +181,3 @@ namespace luxel::detail
 		return meshes;
 	}
 }
-
-namespace luxel::gltf
-{
-	Model load_gltf(std::span<const std::byte> file, const LoadExternal& load)
-	{
-		const detail::GltfDocument doc = detail::read_gltf_document(file, load);
-		Model model;
-		model.meshes = detail::read_meshes(doc);
-		return model;
-	}
-}

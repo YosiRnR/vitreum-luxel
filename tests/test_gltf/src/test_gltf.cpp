@@ -9,9 +9,12 @@
 // GL2 (mallas):
 //   8 primitivas a mano (atributos, índices u8/u16/u32 o ninguno, material)
 //   9 normales planas      10 errores de las mallas      11 mallas de Khronos
+// GL3 (materiales, texturas, imágenes y samplers):
+//   12 a mano (y los 6 minFilter)   13 errores   14 modelos de Khronos
 
 #include "gltf_document.h"
 #include <luxel/json/json.h>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -878,6 +881,198 @@ static void test_khronos_meshes()
 	}
 }
 
+// ----------------------------------------------------------------------------
+// GL3: materiales, texturas, imágenes y samplers
+// ----------------------------------------------------------------------------
+
+static bool contains(const std::vector<std::string>& warnings, std::string_view fragment)
+{
+	for (const std::string& w : warnings) { if (w.find(fragment) != std::string::npos) { return true; } }
+	return false;
+}
+
+// 12) Materiales hechos a mano.
+static void test_materials()
+{
+	using namespace luxel::gltf;
+	DocBuilder b;
+	const uint32_t pos = b.add(k_triangle, 5126, "VEC3", 3);
+	const std::vector<uint8_t> png_bytes = { 0x89, 'P', 'N', 'G', 1, 2, 3 };
+	const uint32_t image_view = b.add(png_bytes, 5121, "SCALAR", png_bytes.size());   // el accessor sobra; vale su view
+	std::vector<std::byte> jpeg;
+	for (int v : { 0xFF, 0xD8, 0xFF, 0xE0 }) { jpeg.push_back(static_cast<std::byte>(v)); }
+
+	const std::string meshes = R"([{"primitives":[{"attributes":{"POSITION":)" + num(pos) + R"(},"material":1}]}])";
+	const std::string extra =
+		R"("materials":[{},)"
+		R"({"name":"Hojas","pbrMetallicRoughness":{"baseColorFactor":[0.5,0.25,1,0.75],"baseColorTexture":{"index":1}},)"
+		R"("alphaMode":"MASK","alphaCutoff":0.3,"doubleSided":true},)"
+		R"({"alphaMode":"BLEND"},)"
+		R"({"pbrMetallicRoughness":{"baseColorTexture":{"index":0,"texCoord":1}}},)"
+		R"({"pbrMetallicRoughness":{"baseColorTexture":{"index":2,"extensions":{"KHR_texture_transform":{"scale":[2,2]}}}}}],)"
+		R"("textures":[{"source":0,"sampler":1},{"source":1},{"source":2,"sampler":0},{"sampler":0}],)"
+		R"("images":[{"uri":"tex%20tura.png","name":"fuera"},)"
+		R"({"bufferView":)" + num(image_view) + R"(,"mimeType":"image/png"},)"
+		R"({"uri":"data:image/jpeg;base64,)" + to_base64(jpeg) + R"("}],)"
+		R"("samplers":[{},{"magFilter":9728,"minFilter":9987,"wrapS":33071,"wrapT":33648}])";
+	const Model model = b.load(meshes, extra);
+
+	CHECK(model.materials.size() == 5 && model.textures.size() == 4 && model.images.size() == 3 && model.samplers.size() == 2);
+	if (model.materials.size() != 5 || model.textures.size() != 4 || model.images.size() != 3 || model.samplers.size() != 2) { return; }
+
+	// Material vacío = los valores por defecto de glTF.
+	const Material& plain = model.materials[0];
+	CHECK(plain.name.empty() && plain.base_color == (std::array<float, 4>{ 1, 1, 1, 1 }));
+	CHECK(!plain.base_texture && plain.alpha_mode == AlphaMode::Opaque && plain.alpha_cutoff == 0.5f && !plain.double_sided);
+
+	const Material& leaves = model.materials[1];
+	CHECK(leaves.name == "Hojas");
+	CHECK(leaves.base_color == (std::array<float, 4>{ 0.5f, 0.25f, 1.0f, 0.75f }));
+	CHECK(leaves.base_texture == 1u);
+	CHECK(leaves.alpha_mode == AlphaMode::Mask && near(leaves.alpha_cutoff, 0.3) && leaves.double_sided);
+	CHECK(model.meshes.at(0).primitives.at(0).material == 1u);
+
+	// sRGB: la inversa exacta de pow(c, 2,2) (la que usa Renderer3D); el alfa no cambia.
+	const std::array<float, 4> srgb = srgb_base_color(leaves);
+	CHECK(near(std::pow(srgb[0], 2.2), 0.5, 1e-5) && near(std::pow(srgb[1], 2.2), 0.25, 1e-5) && srgb[2] == 1.0f);
+	CHECK(srgb[3] == 0.75f);
+	CHECK(near(srgb[0], 0.7297, 1e-3));
+
+	// BLEND, texCoord 1 (sin textura) y KHR_texture_transform: se leen con aviso.
+	CHECK(model.materials[2].alpha_mode == AlphaMode::Blend);
+	CHECK(!model.materials[3].base_texture.has_value());
+	CHECK(model.materials[4].base_texture == 2u);
+	CHECK(contains(model.warnings, "materials[2]: alphaMode BLEND"));
+	CHECK(contains(model.warnings, "materials[3].pbrMetallicRoughness.baseColorTexture: usa TEXCOORD_1"));
+	CHECK(contains(model.warnings, "KHR_texture_transform"));
+	CHECK(contains(model.warnings, "textures[3]: sin \"source\""));
+	CHECK(model.warnings.size() == 4);
+
+	// Texturas: imagen y sampler opcionales.
+	CHECK(model.textures[0].image == 0u && model.textures[0].sampler == 1u);
+	CHECK(model.textures[1].image == 1u && !model.textures[1].sampler);
+	CHECK(!model.textures[3].image && model.textures[3].sampler == 0u);
+
+	// Imágenes: fichero aparte (sin %XX), en un bufferView y en una URI data:.
+	CHECK(model.images[0].uri == "tex tura.png" && model.images[0].data.empty() && model.images[0].name == "fuera");
+	CHECK(model.images[1].uri.empty() && model.images[1].mime_type == "image/png");
+	CHECK(model.images[1].data.size() == png_bytes.size() && model.images[1].data[1] == std::byte{ 'P' });
+	CHECK(model.images[2].uri.empty() && model.images[2].mime_type == "image/jpeg" && model.images[2].data == jpeg);
+
+	// Samplers: sin filtros = nullopt (decide la aplicación) y Repeat.
+	const Sampler& none = model.samplers[0];
+	CHECK(!none.mag_filter && !none.min_filter && !none.mip_filter);
+	CHECK(none.wrap_s == Wrap::Repeat && none.wrap_t == Wrap::Repeat);
+	const Sampler& full = model.samplers[1];
+	CHECK(full.mag_filter == Filter::Nearest && full.min_filter == Filter::Linear && full.mip_filter == MipFilter::Linear);
+	CHECK(full.wrap_s == Wrap::ClampToEdge && full.wrap_t == Wrap::MirroredRepeat);
+}
+
+// Las seis combinaciones de minFilter.
+static void test_min_filters()
+{
+	using namespace luxel::gltf;
+	DocBuilder b;
+	const uint32_t pos = b.add(k_triangle, 5126, "VEC3", 3);
+	const Model model = b.load(R"([{"primitives":[{"attributes":{"POSITION":)" + num(pos) + "}}]}]",
+		R"("samplers":[{"minFilter":9728},{"minFilter":9729},{"minFilter":9984},{"minFilter":9985},{"minFilter":9986},{"minFilter":9987}])");
+	const Filter f[] = { Filter::Nearest, Filter::Linear, Filter::Nearest, Filter::Linear, Filter::Nearest, Filter::Linear };
+	const MipFilter m[] = { MipFilter::None, MipFilter::None, MipFilter::Nearest, MipFilter::Nearest, MipFilter::Linear, MipFilter::Linear };
+	CHECK(model.samplers.size() == 6);
+	for (size_t i = 0; i < model.samplers.size() && i < 6; ++i) {
+		CHECK(model.samplers[i].min_filter == f[i] && model.samplers[i].mip_filter == m[i]);
+	}
+}
+
+// 13) Errores de los materiales.
+static void test_material_errors()
+{
+	DocBuilder b;
+	const uint32_t pos = b.add(k_triangle, 5126, "VEC3", 3);
+	const std::string meshes = R"([{"primitives":[{"attributes":{"POSITION":)" + num(pos) + "}}]}]";
+	auto fails = [&](const std::string& extra, std::string_view where, std::string_view fragment, int line) {
+		b.fails(meshes, where, fragment, line, extra);
+	};
+	const std::string pbr = "materials[0].pbrMetallicRoughness";
+
+	fails(R"("materials":[{"pbrMetallicRoughness":{"baseColorFactor":[1,1,1]}}])", pbr, "4 n\xC3\xBAmeros", __LINE__);
+	fails(R"("materials":[{"pbrMetallicRoughness":{"baseColorFactor":[1,1.5,1,1]}}])", pbr, "de 0 a 1", __LINE__);
+	fails(R"("materials":[{"pbrMetallicRoughness":{"baseColorFactor":[1,"x",1,1]}}])", pbr, "de 0 a 1", __LINE__);
+	fails(R"("materials":[{"pbrMetallicRoughness":{"baseColorTexture":{"index":0}}}])", pbr + ".baseColorTexture", "no existe", __LINE__);
+	fails(R"("materials":[{"pbrMetallicRoughness":{"baseColorTexture":{}}}],"textures":[{}])", pbr + ".baseColorTexture", "index", __LINE__);
+	fails(R"("materials":[{"pbrMetallicRoughness":7}])", "materials[0]", "objeto", __LINE__);
+	fails(R"("materials":[{"alphaMode":"CUTOUT"}])", "materials[0]", "CUTOUT", __LINE__);
+	fails(R"("materials":[{"alphaCutoff":-0.5}])", "materials[0]", "alphaCutoff", __LINE__);
+	fails(R"("materials":[{"doubleSided":"si"}])", "materials[0]", "doubleSided", __LINE__);
+	fails(R"("textures":[{"source":0}])", "textures[0]", "source", __LINE__);
+	fails(R"("textures":[{"sampler":0}])", "textures[0]", "sampler", __LINE__);
+	fails(R"("images":[{}])", "images[0]", "uno de los dos", __LINE__);
+	fails(R"("images":[{"uri":"a.png","bufferView":0,"mimeType":"image/png"}])", "images[0]", "uno de los dos", __LINE__);
+	fails(R"("images":[{"bufferView":0}])", "images[0]", "mimeType", __LINE__);
+	fails(R"("images":[{"bufferView":5,"mimeType":"image/png"}])", "images[0]", "no existe", __LINE__);
+	fails(R"("images":[{"uri":""}])", "images[0]", "vac", __LINE__);
+	fails(R"("images":[{"uri":"data:image/png;base64,abc"}])", "images[0]", "base64", __LINE__);
+	fails(R"("samplers":[{"magFilter":9984}])", "samplers[0]", "magFilter", __LINE__);
+	fails(R"("samplers":[{"minFilter":1}])", "samplers[0]", "minFilter", __LINE__);
+	fails(R"("samplers":[{"wrapT":5}])", "samplers[0]", "wrapT", __LINE__);
+}
+
+// 14) Materiales de los modelos de Khronos.
+static void test_khronos_materials()
+{
+	using namespace luxel::gltf;
+	const auto png_signature = [](const Image& image) {
+		return image.data.size() > 8 && image.data[0] == std::byte{ 0x89 } && image.data[1] == std::byte{ 'P' }
+			&& image.data[2] == std::byte{ 'N' } && image.data[3] == std::byte{ 'G' };
+	};
+
+	// BoxTextured: en .gltf, la imagen es un fichero aparte; en .glb, va dentro.
+	struct Textured { const char* file; const char* uri; };
+	for (const Textured& t : { Textured{ "BoxTextured/BoxTextured.gltf", "CesiumLogoFlat.png" }, Textured{ "BoxTextured/BoxTextured.glb", "" },
+		Textured{ "Duck/Duck.gltf", "DuckCM.png" }, Textured{ "Duck/Duck.glb", "" } })
+	{
+		const std::optional<Model> model = load_asset_model(t.file);
+		if (!model) { continue; }
+		CHECK(model->materials.size() == 1 && model->textures.size() == 1 && model->images.size() == 1 && model->samplers.size() == 1);
+		if (model->materials.empty() || model->images.empty() || model->samplers.empty()) { continue; }
+		CHECK(model->materials[0].base_texture == 0u && model->textures.at(0).image == 0u);
+		const Image& image = model->images[0];
+		CHECK(image.uri == t.uri);
+		if (image.uri.empty()) { CHECK(png_signature(image) && image.mime_type == "image/png"); }
+		const Sampler& s = model->samplers[0];
+		CHECK(s.mag_filter == Filter::Linear && s.min_filter == Filter::Nearest && s.mip_filter == MipFilter::Linear);
+		CHECK(s.wrap_s == Wrap::Repeat && s.wrap_t == Wrap::Repeat);
+		CHECK(model->warnings.empty());
+	}
+
+	if (const std::optional<Model> model = load_asset_model("AlphaBlendModeTest/AlphaBlendModeTest.glb"))
+	{
+		CHECK(model->materials.size() == 6);
+		if (model->materials.size() == 6) {
+			CHECK(model->materials[1].alpha_mode == AlphaMode::Blend);
+			CHECK(model->materials[2].alpha_mode == AlphaMode::Mask && near(model->materials[2].alpha_cutoff, 0.25));
+			CHECK(model->materials[3].alpha_mode == AlphaMode::Mask && near(model->materials[3].alpha_cutoff, 0.75));
+			CHECK(model->materials[4].alpha_mode == AlphaMode::Mask && model->materials[4].alpha_cutoff == 0.5f);
+			CHECK(model->materials[5].alpha_mode == AlphaMode::Opaque && model->materials[5].double_sided);
+		}
+		CHECK(model->warnings.size() == 1 && contains(model->warnings, "materials[1]: alphaMode BLEND"));
+		// Tres JPEG y un PNG dentro del .glb.
+		size_t jpegs = 0;
+		for (const Image& image : model->images) {
+			if (image.mime_type == "image/jpeg" && image.data.size() > 2 && image.data[0] == std::byte{ 0xFF } && image.data[1] == std::byte{ 0xD8 }) { ++jpegs; }
+		}
+		CHECK(jpegs == 3 && model->images.size() == 4 && png_signature(model->images[3]));
+	}
+
+	if (const std::optional<Model> model = load_asset_model("OrientationTest/OrientationTest.glb"))
+	{
+		CHECK(model->materials.size() == 7 && model->textures.empty());
+		if (model->materials.size() == 7) {
+			CHECK(model->materials[1].name == "MatX1" && near(model->materials[1].base_color[0], 0.8) && model->materials[1].base_color[1] == 0.0f);
+		}
+	}
+}
+
 int main()
 {
 	std::cout << std::unitbuf;
@@ -892,6 +1087,10 @@ int main()
 	run("[9] normales planas", test_flat_normals);
 	run("[10] errores de las mallas", test_mesh_errors);
 	run("[11] mallas de Khronos", test_khronos_meshes);
+	run("[12] materiales", test_materials);
+	run("[12b] minFilter", test_min_filters);
+	run("[13] errores de los materiales", test_material_errors);
+	run("[14] materiales de Khronos", test_khronos_materials);
 
 	if (g_failures == 0) {
 		std::cout << "TODO OK\n";
