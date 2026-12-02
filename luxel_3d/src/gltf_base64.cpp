@@ -2,7 +2,6 @@
 // gltf_document.h; sus casos, en tests/test_gltf (caso 2).
 
 #include "gltf_document.h"
-#include <stdexcept>
 #include <array>
 
 namespace luxel::detail
@@ -22,12 +21,11 @@ namespace luxel::detail
 		std::optional<std::array<int, 4>> decode_base64_group(std::string_view text, size_t pos)
 		{
 			std::array<int, 4> result{};
+
 			for (size_t i = 0; i < 4; ++i)
 			{
-				if (pos + i >= text.size()) {
-					return std::nullopt;
-				}
 				char c = text[pos + i];
+
 				if (c == '=') {
 					result[i] = -2; // marcador de padding
 				}
@@ -82,7 +80,7 @@ namespace luxel::detail
 				break;
 			}
 			else {
-				// cuatro bytes
+				// tres bytes
 				uint32_t bits = (static_cast<uint32_t>(g[0]) << 18) | (static_cast<uint32_t>(g[1]) << 12) | (static_cast<uint32_t>(g[2]) << 6) | static_cast<uint32_t>(g[3]);
 				result.push_back(static_cast<std::byte>((bits >> 16) & 0xFF));
 				result.push_back(static_cast<std::byte>((bits >> 8) & 0xFF));

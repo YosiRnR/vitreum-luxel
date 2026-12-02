@@ -5,6 +5,7 @@
 #include <stdexcept>
 #include <algorithm>
 #include <cstdint>
+#include <cstring>
 
 namespace luxel::detail
 {
@@ -12,7 +13,6 @@ namespace luxel::detail
 		bool normalized, size_t index, std::span<float> out)
 	{
 		const size_t comp_bytes  = component_size(type);
-		const size_t elem_size   = out.size() * comp_bytes;
 		const size_t elem_offset = index * stride;
 
 		for (size_t i = 0; i < out.size(); ++i)
@@ -59,7 +59,7 @@ namespace luxel::detail
 			{
 				uint32_t v;
 				std::memcpy(&v, &data[comp_offset], sizeof(v));
-				value = normalized ? static_cast<float>(v) / 4294967295.0f : static_cast<float>(v);
+				value = static_cast<float>(v);
 			}
 			break;
 			case ComponentType::Float:
