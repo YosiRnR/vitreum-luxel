@@ -1053,8 +1053,19 @@ Este proyecto es para APRENDER, no para conseguir código rápido. Eres mi tutor
   en `double`; sin área, (0, 1, 0)). Los ayudantes de JSON pasaron a
   `src/gltf_json.*` (lanzan si la clave está con otro tipo). `test_gltf`: 11 casos
   (8-11: primitivas a mano, normales planas, 19 errores, y Box en sus 5 versiones con
-  volumen con signo 1, Duck, OrientationTest y AlphaBlendModeTest). Siguiente: GL3
-  (materiales, texturas, imágenes y samplers).
+  volumen con signo 1, Duck, OrientationTest y AlphaBlendModeTest).
+  GL3 hecho (materiales; escrito por el asistente): `gltf::Material` (`base_color`
+  lineal tal cual, `base_texture`, `AlphaMode` Opaque/Mask/Blend, `alpha_cutoff` 0,5,
+  `double_sided`), `srgb_base_color` (`pow(c, 1/2,2)`: inversa exacta de la de
+  `Renderer3D`), `gltf::Texture` (imagen y sampler opcionales), `gltf::Image` (`uri`
+  sin `%XX` para que la aplicación lo lea, o `data` con los bytes de un `bufferView`
+  o de una URI `data:`; sin decodificar), `gltf::Sampler` (filtros opcionales,
+  `minFilter` partido en filtro + `MipFilter`, `Wrap` con `MirroredRepeat`) y
+  `Model::warnings` (BLEND dibujado opaco, `texCoord` != 0 = sin textura,
+  `KHR_texture_transform` ignorada, textura sin `source`). `src/gltf_material.cpp`;
+  `load_gltf` en `src/gltf_model.cpp`. `test_gltf`: 14 casos (12-14). Trampa
+  vista: `"vac\xC3\xADa"` no compila (la `a` alarga el escape hexadecimal): partir
+  el literal. Siguiente: GL4 (nodos, TRS/matriz, escena, `instances()`).
 - En curso: hito G, el juego "Iria 2.5D" (`games/iria25d/`, fuera de `tests/`:
   es una aplicación). Iria avanza en X con algo de profundidad en Z; plan
   G1-G3 en `docs/renderers-design.md`. Más adelante, añadir a Elia (la
