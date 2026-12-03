@@ -198,8 +198,4 @@ namespace luxel::gltf
 	// "root" se multiplica por delante de todo (la colocación del modelo en el
 	// nivel, por ejemplo).
 	[[nodiscard]] std::vector<Instance> instances(const Model& model, const math::Matrix4x4& root = math::Matrix4x4::Identity());
-
-	// La matriz de giro de un cuaternión unitario (x, y, z, w), como la usa
-	// glTF en "rotation". Pública porque sirve también fuera del lector.
-	[[nodiscard]] math::Matrix4x4 rotation_from_quaternion(float x, float y, float z, float w);
 }

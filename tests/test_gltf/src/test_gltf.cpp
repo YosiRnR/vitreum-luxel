@@ -16,6 +16,7 @@
 
 #include "gltf_document.h"
 #include <luxel/json/json.h>
+#include <luxel/math/quaternion.h>
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -1099,14 +1100,17 @@ static double determinant3(const luxel::math::Matrix4x4& a)
 		+ e(0, 2) * (e(1, 0) * e(2, 1) - e(1, 1) * e(2, 0));
 }
 
-// 15) rotation_from_quaternion: un giro de "angle" alrededor de un eje es
+// 15) La "rotation" de glTF (x, y, z, w) como la convierte el lector (con
+//     math::Quaternion desde A1): un giro de "angle" alrededor de un eje es
 //     q = (eje * sin(angle / 2), cos(angle / 2)), y tiene que dar lo mismo
 //     que rotateX/Y/Z (mano derecha, positivo = antihorario mirando desde el
-//     lado positivo del eje).
+//     lado positivo del eje). Los cuaterniones en sí se prueban en test_math.
 static void test_quaternions()
 {
 	using luxel::math::Matrix4x4;
-	using luxel::gltf::rotation_from_quaternion;
+	const auto rotation_from_quaternion = [](float x, float y, float z, float w) {
+		return luxel::math::Quaternion{ x, y, z, w }.to_matrix();
+	};
 	CHECK(near_matrix(rotation_from_quaternion(0, 0, 0, 1), Matrix4x4::Identity()));
 	for (const float angle : { 0.3f, 1.5707963f, -2.0f, 3.1415926f })
 	{

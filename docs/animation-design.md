@@ -89,6 +89,9 @@ mezcla (A5); el resto, el asistente.
   `test_math`): ida y vuelta con `rotateX/Y/Z`, producto = componer giros, `slerp`
   en 0, 1 y 0,5 (la mitad del ángulo), el camino corto con `dot < 0`, y dos giros
   casi iguales sin NaN.
+  **Hecho**: `luxel/math/quaternion.h` (cabecera, salvo `slerp` en
+  `luxel/src/quaternion.cpp`, escrita por el usuario), `tests/test_math` (5 casos,
+  sin GPU) y `gltf::rotation_from_quaternion` sustituida por `Quaternion::to_matrix`.
 - **A2: animaciones en el lector.** `gltf::Node` con su TRS de reposo;
   `gltf::Animation { name, channels, samplers }`: canal = (nodo, qué: T/R/S) +
   muestreador = (tiempos, valores, interpolación). Validación: tiempos crecientes

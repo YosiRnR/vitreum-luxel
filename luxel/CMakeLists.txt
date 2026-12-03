@@ -35,6 +35,8 @@ add_library(luxel STATIC
     "include/luxel/buffer.h"
     "include/luxel/math/vectors.h"
     "include/luxel/math/matrix4.h"
+    "include/luxel/math/quaternion.h"
+    "src/quaternion.cpp"
     "src/backends/vulkan/vulkan_buffer.h"
     "src/backends/vulkan/vulkan_buffer.cpp"
     "src/backends/vulkan/vulkan_staging_buffer.h"

@@ -1094,6 +1094,26 @@ Este proyecto es para APRENDER, no para conseguir código rápido. Eres mi tutor
   escritos desde un heredoc de Bash con `py` salen rotos (salto de línea real dentro
   del literal, UTF-8 doble): editar con Edit/Write. Pendiente en
   `docs/gltf-design.md` (BLEND, `MirroredRepeat`, `TEXCOORD_1`, animaciones, Draco...).
+- En curso: hito A (animación de nodos y esqueletos en glTF; diseño y sub-hitos
+  A1-A6 en `docs/animation-design.md`). Modelos animados de Khronos en
+  `tests/assets/gltf/` (sin versionar): BoxAnimated, AnimatedCube,
+  InterpolationTest, SimpleSkin, RiggedSimple, RiggedFigure, CesiumMan y Fox.
+  A1 hecho (cuaterniones; `slerp` la escribió el usuario, el resto el asistente):
+  `luxel/include/luxel/math/quaternion.h` (`math::Quaternion {x, y, z, w = 1}`,
+  incluida desde `luxel.h`): `from_axis_angle` (normaliza el eje; eje 0 =
+  identidad), `normalized` (longitud 0 = identidad), `conjugate`, `-q`, `+`, `-`,
+  `* float`, producto de Hamilton (mismo convenio que las matrices: en `a * b` se
+  aplica primero `b`), `dot`, `rotate(v)` (forma corta con dos productos
+  vectoriales), `to_matrix()` (por columnas) y `nlerp` (camino corto,
+  normalizado). `slerp` en `luxel/src/quaternion.cpp`: camino corto (`dot < 0` ->
+  `-b` y dot cambiado de signo), `dot > 0,9995` -> `nlerp` (sin(theta) casi 0),
+  `clamp` antes de `acos` y normaliza al final. `gltf::rotation_from_quaternion`
+  desaparece: `gltf_node.cpp` usa `Quaternion(...).normalized().to_matrix()`.
+  `tests/test_math` (sin GPU, no enlaza `luxel`: compila `quaternion.cpp`): 5 casos
+  (contra `rotateX/Y/Z`, producto = componer, `rotate`/`conjugate`/`normalized` y
+  `q` = `-q`, `nlerp`, `slerp`: extremos, velocidad constante (arco de 160° en
+  t = 0,25 = 40°, `nlerp` no), camino corto 10°/350°, casi iguales sin NaN y 1.000
+  al azar). Siguiente: A2 (animaciones en el lector de glTF).
 - En curso: hito G, el juego "Iria 2.5D" (`games/iria25d/`, fuera de `tests/`:
   es una aplicación). Iria avanza en X con algo de profundidad en Z; plan
   G1-G3 en `docs/renderers-design.md`. Más adelante, añadir a Elia (la

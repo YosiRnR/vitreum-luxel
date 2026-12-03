@@ -2,6 +2,7 @@
 
 #include "gltf_document.h"
 #include "gltf_json.h"
+#include <luxel/math/quaternion.h>
 #include <cmath>
 #include <string>
 
@@ -56,10 +57,9 @@ namespace luxel::detail
 				// "casi" unitario (floats), así que se normaliza. De longitud 0
 				// no es un giro.
 				const std::vector<float>& q = *rotation;
-				const double length = std::sqrt(double(q[0]) * q[0] + double(q[1]) * q[1] + double(q[2]) * q[2] + double(q[3]) * q[3]);
-				if (!(length > 1e-6)) { gltf_error(where, "\"rotation\" no es un cuaterni\xC3\xB3n v\xC3\xA1lido (longitud 0)"); }
-				const float inverse = static_cast<float>(1.0 / length);
-				local = local * gltf::rotation_from_quaternion(q[0] * inverse, q[1] * inverse, q[2] * inverse, q[3] * inverse);
+				const math::Quaternion quaternion{ q[0], q[1], q[2], q[3] };
+				if (!(quaternion.length() > 1e-6f)) { gltf_error(where, "\"rotation\" no es un cuaterni\xC3\xB3n v\xC3\xA1lido (longitud 0)"); }
+				local = local * quaternion.normalized().to_matrix();
 			}
 			if (scale) {
 				local = local * math::Matrix4x4::scale({ (*scale)[0], (*scale)[1], (*scale)[2] });
@@ -181,23 +181,6 @@ namespace luxel::detail
 
 namespace luxel::gltf
 {
-	math::Matrix4x4 rotation_from_quaternion(float x, float y, float z, float w)
-	{
-		// La fórmula de siempre para un cuaternión unitario, escrita por
-		// columnas (m[columna * 4 + fila]).
-		math::Matrix4x4 r = math::Matrix4x4::Identity();
-		r.m[0] = 1 - 2 * (y * y + z * z);   // columna 0: adónde va +X
-		r.m[1] = 2 * (x * y + z * w);
-		r.m[2] = 2 * (x * z - y * w);
-		r.m[4] = 2 * (x * y - z * w);       // columna 1: adónde va +Y
-		r.m[5] = 1 - 2 * (x * x + z * z);
-		r.m[6] = 2 * (y * z + x * w);
-		r.m[8] = 2 * (x * z + y * w);       // columna 2: adónde va +Z
-		r.m[9] = 2 * (y * z - x * w);
-		r.m[10] = 1 - 2 * (x * x + y * y);
-		return r;
-	}
-
 	std::vector<Instance> instances(const Model& model, const math::Matrix4x4& root)
 	{
 		std::vector<Instance> result;
